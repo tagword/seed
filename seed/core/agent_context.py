@@ -25,6 +25,13 @@ _audio_preset_id: ContextVar[str] = ContextVar("audio_preset_id", default="")
 _music_preset_id: ContextVar[str] = ContextVar("music_preset_id", default="")
 _video_gen_preset_id: ContextVar[str] = ContextVar("video_gen_preset_id", default="")
 _active_agent_id: ContextVar[str] = ContextVar("active_agent_id", default="")
+# 发起本次工具调用 / turn 的会话身份 (agent_id, project_id, session_id)。
+# 与 _session_id 的区别：带 project_id，且「未分类」归一化为 ""。
+_chat_ctx: ContextVar[Optional[tuple[str, str, str]]] = ContextVar("chat_ctx", default=None)
+# 跨会话调用链（防环 & 深度限制）：((agent_id, project_id, session_id), ...)
+_session_call_chain: ContextVar[tuple[tuple[str, str, str], ...]] = ContextVar(
+    "session_call_chain", default=()
+)
 
 
 def set_active_llm_session(session_id: Optional[str]) -> None:
@@ -161,3 +168,51 @@ def get_active_agent_id() -> str:
 
 def clear_active_agent_id() -> None:
     _active_agent_id.set("")
+
+
+def set_active_chat_ctx(
+    agent_id: Optional[str],
+    project_id: Optional[str],
+    session_id: Optional[str],
+):
+    """设置当前 turn 的会话身份；返回 Token，调用方用 ``reset`` 恢复旧值。
+
+    ``project_id`` 为 ``"__unassigned__"`` / None 时归一化为 ``""``。
+    用 Token + reset（而不是 set(None)）是为了嵌套 turn 不互相污染。
+    """
+    aid = (agent_id or "").strip() or "default"
+    pid = (project_id or "").strip()
+    if pid == "__unassigned__":
+        pid = ""
+    sid = (session_id or "").strip()
+    if not sid:
+        return None
+    return _chat_ctx.set((aid, pid, sid))
+
+
+def get_active_chat_ctx() -> Optional[tuple[str, str, str]]:
+    """当前会话身份 (agent_id, project_id, session_id)；无则 None。"""
+    return _chat_ctx.get()
+
+
+def reset_active_chat_ctx(token) -> None:
+    if token is not None:
+        _chat_ctx.reset(token)
+
+
+def clear_active_chat_ctx() -> None:
+    _chat_ctx.set(None)
+
+
+def get_session_call_chain() -> tuple[tuple[str, str, str], ...]:
+    return _session_call_chain.get()
+
+
+def set_session_call_chain(chain: tuple[tuple[str, str, str], ...]):
+    """设置调用链，返回 ContextVar token（交给 reset_session_call_chain 还原）。"""
+    return _session_call_chain.set(chain)
+
+
+def reset_session_call_chain(token) -> None:
+    if token is not None:
+        _session_call_chain.reset(token)
