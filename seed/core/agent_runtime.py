@@ -541,14 +541,21 @@ def _clean_orphaned_tool_calls(messages: List[Dict[str, Any]]) -> None:
         if not call_ids:
             i -= 1
             continue
-        # Check messages after this position for matching tool responses
-        following = messages[i + 1:]
+        # Only the contiguous tool block right after this assistant message
+        # counts as its responses.  DeepSeek/OpenAI require every tool result
+        # to directly follow the assistant that issued the call — a matching
+        # id far below (duplicated history after compaction) does not satisfy
+        # the provider.
         responded_ids = set()
-        for fm in following:
-            if isinstance(fm, dict) and fm.get("role") == "tool":
-                tid = (fm.get("tool_call_id") or "").strip()
-                if tid in call_ids:
-                    responded_ids.add(tid)
+        j = i + 1
+        while j < len(messages):
+            fm = messages[j]
+            if not isinstance(fm, dict) or fm.get("role") != "tool":
+                break
+            tid = (fm.get("tool_call_id") or "").strip()
+            if tid in call_ids:
+                responded_ids.add(tid)
+            j += 1
         missing = call_ids - responded_ids
         if missing:
             content = msg.get("content") or ""
@@ -572,39 +579,52 @@ def _clean_orphaned_tool_calls(messages: List[Dict[str, Any]]) -> None:
 
 
 def _clean_orphaned_tool_results(messages: List[Dict[str, Any]]) -> None:
-    """In-place: remove ``tool`` messages whose ``tool_call_id`` is unmatched.
+    """In-place: remove ``tool`` messages that don't answer the assistant right above.
 
-    ``_clean_invalid_tool_call_arguments`` can strip malformed ``tool_calls`` from
-    an assistant turn while leaving its ``tool`` responses in place.  Strict
-    providers (MiniMax, DeepSeek, …) then reject the next request with HTTP 400
-    ``tool result's tool id … not found``.
+    A ``tool`` message is only valid inside a contiguous tool block that
+    *directly follows* an ``assistant`` message carrying the matching
+    ``tool_calls`` id.  ``_clean_invalid_tool_call_arguments`` can strip
+    ``tool_calls`` from an assistant turn while leaving its ``tool`` responses
+    in place; chain compact can also drop the owning assistant while keeping
+    the boundary ``tool`` message.  Global id membership is not enough to
+    catch the latter (duplicated history can carry the same id further down),
+    and DeepSeek strictly rejects such histories with HTTP 400
+    ``Messages with role 'tool' must be a response to a preceding message
+    with 'tool_calls'``.
     """
     if not messages:
         return
-    valid_ids: set[str] = set()
-    for msg in messages:
-        if not isinstance(msg, dict) or msg.get("role") != "assistant":
-            continue
-        for tc in msg.get("tool_calls") or []:
-            if not isinstance(tc, dict):
-                continue
-            tid = (tc.get("id") or "").strip()
-            if tid:
-                valid_ids.add(tid)
+    active_ids: set[str] = set()
     i = 0
     while i < len(messages):
         msg = messages[i]
-        if not isinstance(msg, dict) or msg.get("role") != "tool":
+        if not isinstance(msg, dict):
             i += 1
             continue
-        tid = (msg.get("tool_call_id") or "").strip()
-        if tid and tid not in valid_ids:
+        role = msg.get("role")
+        if role == "assistant":
+            active_ids = set()
+            for tc in msg.get("tool_calls") or []:
+                if isinstance(tc, dict):
+                    tid = (tc.get("id") or "").strip()
+                    if tid:
+                        active_ids.add(tid)
+            i += 1
+            continue
+        if role == "tool":
+            tid = (msg.get("tool_call_id") or "").strip()
+            if tid and tid in active_ids:
+                active_ids.discard(tid)
+                i += 1
+                continue
             logger.warning(
-                "Removing orphaned tool result (tool_call_id=%r has no assistant tool_call)",
+                "Removing orphaned tool result (tool_call_id=%r does not answer the preceding assistant)",
                 tid,
             )
             messages.pop(i)
             continue
+        # user / system / anything else ends the running tool block
+        active_ids = set()
         i += 1
 
 
@@ -651,6 +671,24 @@ def strip_ephemeral_message_fields(messages: List[Dict[str, Any]]) -> None:
             message.pop(key, None)
 
 
+def _compact_boundary_message_index(
+    full_messages: List[Dict[str, Any]],
+    idx: int,
+) -> int:
+    """Move a compact boundary off a ``tool`` message.
+
+    The summary replaces everything *before* the boundary message, so the
+    boundary message itself stays in the next projection.  Anchoring it on a
+    ``tool`` result (happens when the cut lands right after a mid-turn injected
+    user message) leaves an orphaned tool message at the head of the next
+    projection → strict providers reject with HTTP 400.  Walk back to the
+    assistant that issued the call (its tool results follow it).
+    """
+    while idx > 0 and isinstance(full_messages[idx], dict) and full_messages[idx].get("role") == "tool":
+        idx -= 1
+    return idx
+
+
 def persist_compact_summary(
     full_messages: List[Dict[str, Any]],
     compact_result: Optional[Dict[str, Any]],
@@ -667,6 +705,7 @@ def persist_compact_summary(
     except (TypeError, ValueError):
         return False
     if 0 <= idx < len(full_messages):
+        idx = _compact_boundary_message_index(full_messages, idx)
         full_messages[idx]["_compact_summary"] = summary.strip()
         return True
     return False
@@ -738,6 +777,15 @@ def build_api_projection_messages(
                 sys_msg["content"] = base + block
                 # 保留 system + 边界消息及之后的所有消息
                 api = [sys_msg] + api[_last_bound_idx:]
+                # 边界消息可能是 tool（切点紧跟工具结果，例如 mid-loop 注入 user
+                # 消息后压缩）：其所属 assistant 已被摘要吞掉 → 开头成了无主 tool，
+                # 严格 provider（DeepSeek）直接 400。丢掉这些无主 tool 结果。
+                while (
+                    len(api) > 1
+                    and isinstance(api[1], dict)
+                    and api[1].get("role") == "tool"
+                ):
+                    api.pop(1)
 
     if skills_suffix and api and api[0].get("role") == "system":
         api[0]["content"] = str(api[0].get("content") or "").rstrip() + skills_suffix
@@ -757,6 +805,54 @@ def build_api_projection_messages(
     _clean_orphaned_tool_calls(api)
     _clean_orphaned_tool_results(api)
     return api
+
+
+def _message_tail_identity(message: Any) -> tuple:
+    """Stable identity used to de-duplicate re-merged history messages."""
+    if not isinstance(message, dict):
+        return ("raw", repr(message))
+    content = message.get("content")
+    if not isinstance(content, str):
+        content = "" if content is None else json.dumps(content, ensure_ascii=False, sort_keys=True)
+    call_ids = tuple(
+        str(tc.get("id") or "")
+        for tc in (message.get("tool_calls") or [])
+        if isinstance(tc, dict)
+    )
+    return (
+        str(message.get("role") or ""),
+        str(message.get("tool_call_id") or ""),
+        call_ids,
+        content,
+    )
+
+
+def trim_already_persisted_tail(
+    persisted_messages: List[Dict[str, Any]],
+    candidates: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Drop the leading part of ``candidates`` that already sits at the end of ``persisted_messages``.
+
+    Mid-loop compact rebuilds the projection as ``[system] + recent`` and
+    ``recent`` starts at a user boundary, so it still contains messages that
+    were persisted in earlier tool rounds.  Index arithmetic cannot tell how
+    much overlaps (the list shrank), so compare message identities instead.
+    Trailing streaming placeholders are ignored.
+    """
+    if not candidates:
+        return []
+    base = list(persisted_messages or [])
+    while base and isinstance(base[-1], dict) and base[-1].get("_streaming"):
+        base.pop()
+    max_k = min(len(base), len(candidates))
+    for k in range(max_k, 0, -1):
+        offset = len(base) - k
+        if all(
+            _message_tail_identity(base[offset + i]) == _message_tail_identity(candidates[i])
+            for i in range(k)
+        ):
+            return list(candidates[k:])
+    return list(candidates)
 
 
 def merge_llm_tail_into_full(
@@ -787,6 +883,9 @@ def merge_llm_tail_into_full(
         for message in api_messages[n_before_llm:]
         if not (isinstance(message, dict) and _is_auto_continue_nudge_message(message))
     ]
+    # mid-loop compact 重建的投影可能把已持久化的消息重新算进 tail（索引已失效），
+    # 按身份重叠去重，避免整段重复落盘（曾让上下文翻倍、工具调用 id 撞车）。
+    tail = trim_already_persisted_tail(full_messages, tail)
     if tail:
         # If the last message in full is a streaming placeholder and tail starts
         # with an assistant message, replace the placeholder to avoid duplicate.

@@ -202,16 +202,27 @@ def test_persist_compact_summary_uses_boundary_source_idx(seed_home: Path) -> No
 def test_bytes_forced_compact_with_two_user_rounds(seed_home: Path) -> None:
     full = [{"role": "system", "content": "sys"}]
     for i in range(2):
+        call_id = f"call_{i}"
         full.append({"role": "user", "content": f"user-{i}"})
-        full.append({"role": "assistant", "content": "x" * 1200})
-        full.append({"role": "tool", "name": "bash", "content": "y" * 1200})
+        full.append({
+            "role": "assistant",
+            "content": "x" * 1200,
+            "tool_calls": [{
+                "id": call_id,
+                "type": "function",
+                "function": {"name": "bash", "arguments": "{}"},
+            }],
+        })
+        full.append({"role": "tool", "tool_call_id": call_id, "name": "bash", "content": "y" * 1200})
 
     api = build_api_projection_messages(full)
     result = maybe_compact_context_messages(api, _llm("forced summary"), api_prompt_tokens=5000)
     assert result is not None
     assert result["boundary_source_idx"] == 3
     assert persist_compact_summary(full, result) is True
-    assert "forced summary" in full[3]["_compact_summary"]
+    # 边界原在 tool 消息 → 落盘时回退到发起调用的 assistant，投影才合法
+    assert "forced summary" not in full[3].get("_compact_summary", "")
+    assert "forced summary" in full[2]["_compact_summary"]
 
 
 def test_recent_tail_compacts_when_single_user_round_is_too_large(
@@ -245,7 +256,16 @@ def test_recent_tail_compacts_after_history_summary(
         {"role": "user", "content": "u1"},
         {"role": "assistant", "content": "a1"},
         {"role": "user", "content": "u2"},
-        {"role": "tool", "name": "bash", "content": "head\n" + ("y" * 8000) + "\ntail"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{
+                "id": "call_u2",
+                "type": "function",
+                "function": {"name": "bash", "arguments": "{}"},
+            }],
+        },
+        {"role": "tool", "tool_call_id": "call_u2", "name": "bash", "content": "head\n" + ("y" * 8000) + "\ntail"},
     ]
     api = build_api_projection_messages(full)
 
