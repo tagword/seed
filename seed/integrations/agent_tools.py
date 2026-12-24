@@ -74,6 +74,25 @@ _INNATE_DENY_NAMES: set[str] = {
     "mcp_call",
     "apply_patch",
     "symbol_index_refresh",
+    # ── 写/副作用/越权工具：默认不进 innate，需 acquired.allow 显式授予 ──
+    "workspace_verify",      # 可执行任意 shell command → bash 的绕道
+    "refactor",              # 重命名符号会改代码
+    "scaffold",              # 生成文件
+    "db",                    # execute 可写库
+    "seed_cron_reload",      # 改 cron 配置
+    "codeagent_cron_reload",
+    "dispatch",              # 可派活给其他 agent
+    "parallel",
+    "call_agent",
+    "session_message",       # 跨会话注入
+    "session_cancel",
+    "hub_send",              # 广播
+    "a2a",                   # 外部 agent 调用
+    "mcp_skill",
+    "image_generate",        # 付费 API
+    "video_generate",
+    "music_generate",
+    "test_gen",
 }
 
 
