@@ -145,7 +145,14 @@ def get_tools_for_agent(agent_id: str) -> tuple[ToolRegistry, ToolExecutor]:
     innate_rule = _layer_rule(raw, "innate")
     acquired_rule = _layer_rule(raw, "acquired")
     innate = _apply_rule(_default_innate_allowed(all_names), rule=innate_rule, all_names=all_names)
-    acquired = _apply_rule(set(all_names) - set(innate), rule=acquired_rule, all_names=all_names)
+    # acquired 层只放「显式 allow / allow_prefixes」的工具：默认 innate 集合之外的
+    # 工具（含被 innate.deny 踢掉的）不会自动回到 acquired，否则 innate.deny 形同虚设。
+    acquired_base = {
+        n for n in all_names
+        if n not in innate
+        and (n in acquired_rule.allow or _match_prefix(n, acquired_rule.allow_prefixes))
+    }
+    acquired = _apply_rule(acquired_base, rule=acquired_rule, all_names=all_names)
     allowed = set(innate) | set(acquired)
     for t in list(reg.list_all()):
         if t.name not in allowed:
