@@ -1,8 +1,7 @@
 """Persist exact LLM request message lists (api_msgs) for later replay/audit.
 
-Retention: snapshots are pruned to the newest ``SEED_LLM_PROJECTION_AUDIT_KEEP``
-per session (default 60, 0 = unlimited) and to ``SEED_LLM_PROJECTION_AUDIT_MAX_DAYS``
-days old (default 30, 0 = unlimited). Pruning runs opportunistically after each
+Retention: snapshots older than ``SEED_LLM_PROJECTION_AUDIT_MAX_DAYS`` days
+(default 30, 0 = unlimited) are pruned; there is no per-session count cap. Pruning runs opportunistically after each
 persist (at most once per ``_PRUNE_EVERY`` writes per session dir) and can be
 triggered explicitly via :func:`prune_projection_audit`.
 """
@@ -27,10 +26,8 @@ _SEQ_BY_DIR: Dict[str, int] = {}
 
 _LLM_PROJECTION_AUDIT: Tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT",)
 _LLM_PROJECTION_AUDIT_DIR: Tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT_DIR",)
-_LLM_PROJECTION_AUDIT_KEEP: Tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT_KEEP",)
 _LLM_PROJECTION_AUDIT_MAX_DAYS: Tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT_MAX_DAYS",)
 
-DEFAULT_KEEP = 60
 DEFAULT_MAX_DAYS = 30
 _PRUNE_EVERY = 20
 _PRUNE_COUNTER: Dict[str, int] = {}
@@ -276,15 +273,6 @@ def append_projection_audit_usage(
     return True
 
 
-def projection_audit_keep() -> int:
-    """Max snapshots kept per session (``SEED_LLM_PROJECTION_AUDIT_KEEP``).
-
-    0 = unlimited. Negative / unparsable values fall back to the default.
-    """
-    n = _ea.pick_int(DEFAULT_KEEP, *_LLM_PROJECTION_AUDIT_KEEP)
-    return n if n >= 0 else DEFAULT_KEEP
-
-
 def projection_audit_max_days() -> int:
     """Max age in days for snapshots (``SEED_LLM_PROJECTION_AUDIT_MAX_DAYS``).
 
@@ -297,18 +285,16 @@ def projection_audit_max_days() -> int:
 def prune_projection_audit(
     audit_dir: Path,
     *,
-    keep: Optional[int] = None,
     max_days: Optional[int] = None,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
     """Prune old snapshots in one session audit dir.
 
-    Keeps the newest ``keep`` snapshots (by seq) and drops any snapshot older
-    than ``max_days``. ``index.jsonl`` is rewritten to match the surviving
-    files; ``_seq`` is never lowered (seq must stay monotonic).
+    Drops any snapshot older than ``max_days`` (env default when omitted).
+    ``index.jsonl`` is rewritten to match the surviving files; ``_seq`` is
+    never lowered (seq must stay monotonic).
     """
     audit_dir = Path(audit_dir)
-    k = projection_audit_keep() if keep is None else int(keep)
     d = projection_audit_max_days() if max_days is None else int(max_days)
     stats: Dict[str, Any] = {"kept": 0, "removed": 0, "freed_bytes": 0}
     if not audit_dir.is_dir():
@@ -331,11 +317,6 @@ def prune_projection_audit(
                     doomed.append(f)
             except OSError:
                 continue
-    # 2) count-based (newest `k` survive, by seq prefix)
-    if k > 0 and len(files) > k:
-        by_seq = sorted(files, key=lambda p: p.name)
-        doomed.extend(by_seq[: len(by_seq) - k])
-
     doomed_set = {p.name for p in doomed}
     stats["kept"] = len(files) - len(doomed_set)
     stats["removed"] = len(doomed_set)
@@ -385,7 +366,6 @@ def prune_projection_audit(
 def prune_projection_audit_root(
     root: Path,
     *,
-    keep: Optional[int] = None,
     max_days: Optional[int] = None,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
@@ -397,7 +377,7 @@ def prune_projection_audit_root(
     for sub in sorted(root.iterdir()):
         if not sub.is_dir() or sub.name.startswith("_"):
             continue
-        st = prune_projection_audit(sub, keep=keep, max_days=max_days, dry_run=dry_run)
+        st = prune_projection_audit(sub, max_days=max_days, dry_run=dry_run)
         total["sessions"] += 1
         total["kept"] += st["kept"]
         total["removed"] += st["removed"]
@@ -407,7 +387,6 @@ def prune_projection_audit_root(
 
 def prune_projection_audit_all(
     *,
-    keep: Optional[int] = None,
     max_days: Optional[int] = None,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
@@ -436,7 +415,7 @@ def prune_projection_audit_all(
         pass
     total: Dict[str, Any] = {"sessions": 0, "kept": 0, "removed": 0, "freed_bytes": 0}
     for root in roots:
-        st = prune_projection_audit_root(root, keep=keep, max_days=max_days, dry_run=dry_run)
+        st = prune_projection_audit_root(root, max_days=max_days, dry_run=dry_run)
         for k in ("sessions", "kept", "removed", "freed_bytes"):
             total[k] += st[k]
     return total
