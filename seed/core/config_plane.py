@@ -274,6 +274,8 @@ def ensure_default_config_files(base: Optional[Path] = None) -> None:
 # SEED_SAFETY_AUDIT_LOG=0             # 启用安全事件审计日志（config/audit_log.jsonl）
 # SEED_LLM_PROJECTION_AUDIT=0         # 每轮 LLM 请求前写入完整 messages 快照（sessions/_audit/<id>/）
 # SEED_LLM_PROJECTION_AUDIT_DIR=      # 可选：审计根目录（默认与会话 JSON 同级的 _audit/）
+# SEED_LLM_PROJECTION_AUDIT_KEEP=60     # 每个会话保留最近 N 份快照（0=不限）
+# SEED_LLM_PROJECTION_AUDIT_MAX_DAYS=30 # 快照最长保留天数（0=不限）
 #
 """,
         "bootstrap.md": """# Seed 首次启动引导（bootstrap）

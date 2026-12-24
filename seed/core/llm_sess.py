@@ -939,7 +939,7 @@ def delete_stored_session(
             deleted_any = True
         # 清理 artifacts 和 attachments
         sess_root = agent_sessions_dir(aid)
-        for subdir in ("_artifacts", "attachments"):
+        for subdir in ("_artifacts", "attachments", "_audit"):
             target = sess_root / subdir / handle
             if target.is_dir():
                 try:
@@ -983,7 +983,7 @@ def delete_stored_session(
 
     # 4) 清理关联的 artifacts 和 attachments（使用原始 session_id 作为子目录名）
     sess_root = agent_sessions_dir(aid)
-    for subdir in ("_artifacts", "attachments"):
+    for subdir in ("_artifacts", "attachments", "_audit"):
         target = sess_root / subdir / handle
         if target.is_dir():
             try:

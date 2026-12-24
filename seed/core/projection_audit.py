@@ -1,10 +1,16 @@
-"""Persist exact LLM request message lists (api_msgs) for later replay/audit."""
+"""Persist exact LLM request message lists (api_msgs) for later replay/audit.
+
+Retention: snapshots are pruned to the newest ``SEED_LLM_PROJECTION_AUDIT_KEEP``
+per session (default 60, 0 = unlimited) and to ``SEED_LLM_PROJECTION_AUDIT_MAX_DAYS``
+days old (default 30, 0 = unlimited). Pruning runs opportunistically after each
+persist (at most once per ``_PRUNE_EVERY`` writes per session dir) and can be
+triggered explicitly via :func:`prune_projection_audit`.
+"""
 
 from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import threading
 from datetime import datetime, timezone
@@ -21,6 +27,13 @@ _SEQ_BY_DIR: Dict[str, int] = {}
 
 _LLM_PROJECTION_AUDIT: Tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT",)
 _LLM_PROJECTION_AUDIT_DIR: Tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT_DIR",)
+_LLM_PROJECTION_AUDIT_KEEP: Tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT_KEEP",)
+_LLM_PROJECTION_AUDIT_MAX_DAYS: Tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT_MAX_DAYS",)
+
+DEFAULT_KEEP = 60
+DEFAULT_MAX_DAYS = 30
+_PRUNE_EVERY = 20
+_PRUNE_COUNTER: Dict[str, int] = {}
 
 
 def projection_audit_enabled() -> bool:
@@ -206,6 +219,7 @@ def persist_llm_projection_audit(
     except OSError as exc:
         logger.warning("projection audit write failed: %s", exc)
         return None
+    _maybe_prune(audit_dir)
     return out_path
 
 
@@ -260,6 +274,186 @@ def append_projection_audit_usage(
         logger.warning("projection audit usage append failed: %s", exc)
         return False
     return True
+
+
+def projection_audit_keep() -> int:
+    """Max snapshots kept per session (``SEED_LLM_PROJECTION_AUDIT_KEEP``).
+
+    0 = unlimited. Negative / unparsable values fall back to the default.
+    """
+    n = _ea.pick_int(DEFAULT_KEEP, *_LLM_PROJECTION_AUDIT_KEEP)
+    return n if n >= 0 else DEFAULT_KEEP
+
+
+def projection_audit_max_days() -> int:
+    """Max age in days for snapshots (``SEED_LLM_PROJECTION_AUDIT_MAX_DAYS``).
+
+    0 = unlimited. Negative / unparsable values fall back to the default.
+    """
+    n = _ea.pick_int(DEFAULT_MAX_DAYS, *_LLM_PROJECTION_AUDIT_MAX_DAYS)
+    return n if n >= 0 else DEFAULT_MAX_DAYS
+
+
+def prune_projection_audit(
+    audit_dir: Path,
+    *,
+    keep: Optional[int] = None,
+    max_days: Optional[int] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Prune old snapshots in one session audit dir.
+
+    Keeps the newest ``keep`` snapshots (by seq) and drops any snapshot older
+    than ``max_days``. ``index.jsonl`` is rewritten to match the surviving
+    files; ``_seq`` is never lowered (seq must stay monotonic).
+    """
+    audit_dir = Path(audit_dir)
+    k = projection_audit_keep() if keep is None else int(keep)
+    d = projection_audit_max_days() if max_days is None else int(max_days)
+    stats: Dict[str, Any] = {"kept": 0, "removed": 0, "freed_bytes": 0}
+    if not audit_dir.is_dir():
+        return stats
+
+    files = sorted(audit_dir.glob("[0-9]*-*.json"))
+    if not files:
+        return stats
+
+    cutoff_ts = None
+    if d > 0:
+        cutoff_ts = datetime.now(timezone.utc).timestamp() - d * 86400
+
+    doomed: List[Path] = []
+    # 1) age-based
+    if cutoff_ts is not None:
+        for f in files:
+            try:
+                if f.stat().st_mtime < cutoff_ts:
+                    doomed.append(f)
+            except OSError:
+                continue
+    # 2) count-based (newest `k` survive, by seq prefix)
+    if k > 0 and len(files) > k:
+        by_seq = sorted(files, key=lambda p: p.name)
+        doomed.extend(by_seq[: len(by_seq) - k])
+
+    doomed_set = {p.name for p in doomed}
+    stats["kept"] = len(files) - len(doomed_set)
+    stats["removed"] = len(doomed_set)
+
+    if dry_run:
+        for f in doomed:
+            try:
+                stats["freed_bytes"] += f.stat().st_size
+            except OSError:
+                pass
+        return stats
+
+    for f in doomed:
+        try:
+            stats["freed_bytes"] += f.stat().st_size
+            f.unlink()
+        except OSError:
+            stats["removed"] -= 1
+
+    # rewrite index.jsonl without the removed entries
+    idx_path = audit_dir / "index.jsonl"
+    if idx_path.is_file() and doomed_set:
+        try:
+            kept_lines: List[str] = []
+            for line in idx_path.read_text(encoding="utf-8").splitlines():
+                raw = line.strip()
+                if not raw:
+                    continue
+                try:
+                    item = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(item, dict) and item.get("file") in doomed_set:
+                    continue
+                kept_lines.append(json.dumps(item, ensure_ascii=False))
+            tmp = idx_path.with_suffix(".jsonl.tmp")
+            tmp.write_text(
+                "\n".join(kept_lines) + ("\n" if kept_lines else ""),
+                encoding="utf-8",
+            )
+            tmp.replace(idx_path)
+        except OSError as exc:
+            logger.warning("projection audit index rewrite failed: %s", exc)
+    return stats
+
+
+def prune_projection_audit_root(
+    root: Path,
+    *,
+    keep: Optional[int] = None,
+    max_days: Optional[int] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Prune every ``<root>/<session>/`` audit dir under one audit root."""
+    root = Path(root)
+    total: Dict[str, Any] = {"sessions": 0, "kept": 0, "removed": 0, "freed_bytes": 0}
+    if not root.is_dir():
+        return total
+    for sub in sorted(root.iterdir()):
+        if not sub.is_dir() or sub.name.startswith("_"):
+            continue
+        st = prune_projection_audit(sub, keep=keep, max_days=max_days, dry_run=dry_run)
+        total["sessions"] += 1
+        total["kept"] += st["kept"]
+        total["removed"] += st["removed"]
+        total["freed_bytes"] += st["freed_bytes"]
+    return total
+
+
+def prune_projection_audit_all(
+    *,
+    keep: Optional[int] = None,
+    max_days: Optional[int] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Prune every session audit dir under the default agent sessions root.
+
+    Covers both ``<agent>/sessions/_audit`` and every
+    ``<agent>/projects-data/<pid>/sessions/_audit``.
+    """
+    from seed.core.llm_sess import agent_sessions_dir
+
+    roots: List[Path] = []
+    try:
+        base = agent_sessions_dir(None)
+    except Exception:  # noqa: BLE001
+        return {"sessions": 0, "kept": 0, "removed": 0, "freed_bytes": 0}
+    roots.append(base / "_audit")
+    # project-scoped session dirs: <base>/../projects-data/<pid>/sessions/_audit
+    try:
+        pdata = base.parent / "projects-data"
+        if pdata.is_dir():
+            for pid_dir in sorted(pdata.iterdir()):
+                cand = pid_dir / "sessions" / "_audit"
+                if cand.is_dir():
+                    roots.append(cand)
+    except OSError:
+        pass
+    total: Dict[str, Any] = {"sessions": 0, "kept": 0, "removed": 0, "freed_bytes": 0}
+    for root in roots:
+        st = prune_projection_audit_root(root, keep=keep, max_days=max_days, dry_run=dry_run)
+        for k in ("sessions", "kept", "removed", "freed_bytes"):
+            total[k] += st[k]
+    return total
+
+
+def _maybe_prune(audit_dir: Path) -> None:
+    """Opportunistic prune after a persist (throttled per dir)."""
+    key = str(audit_dir)
+    n = _PRUNE_COUNTER.get(key, 0) + 1
+    if n < _PRUNE_EVERY:
+        _PRUNE_COUNTER[key] = n
+        return
+    _PRUNE_COUNTER[key] = 0
+    try:
+        prune_projection_audit(audit_dir)
+    except Exception:  # noqa: BLE001 - pruning must never break a chat turn
+        logger.debug("projection audit prune failed", exc_info=True)
 
 
 def list_projection_audit_index(
