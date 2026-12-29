@@ -106,7 +106,7 @@ _SIDE_EFFECT_DENY_NAMES: set[str] = {
 def _default_innate_allowed(all_names: set[str], *, configured: bool = True) -> set[str]:
     """Default innate set.
 
-    ``configured`` = 该 agent 有没有 tools.json（有 innate/acquired 规则）。
+    ``configured`` = 该 agent 是否显式写了 innate 层（allow/deny 任一非空）。
     没有配置文件的 agent 走「兼容默认」：老表里的能力工具（bash/file_write/…）
     仍进 innate，只有 ``_SIDE_EFFECT_DENY_NAMES`` 默认拒绝。
     """
