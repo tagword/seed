@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.0.25 (2026-12-29)
+
+- **feat(session-bus)：会话间消息注入点 + `chat_ctx` / `session_call_chain` ContextVar**
+  - `seed/core/agent_context.py`：`chat_ctx(agent_id, project_id, session_id)` 与
+    `session_call_chain`（`set` 返回 reset token）
+  - `seed/integrations/session_bus.py`：`SessionBus` 协议 + `register/get`（仿 cron_sched 单向注入），
+    宿主可注册实现供 `session_tools` 调用
+- **fix(compact)：中途压缩后遗留孤儿 `tool_projection` / 重复 tail**
+  - `_clean_orphaned_tool_results/_tool_calls` 只校验紧邻 assistant 的连续 tool 块
+  - `persist_compact_summary` + `build_api_projection_messages` 不把压缩边界锚在 tool 消息上（回退到归属 assistant，投影丢弃前导孤儿 tool）
+  - `trim_already_persisted_tail` + `merge_llm_tail_into_full` 按消息身份去重重合并的 tail
+- **feat(projection_audit)：快照保留策略与清理**
+  - keep / max_days 保留策略、prune API、删除会话时清 `_audit`；去掉每会话保留份数上限，只按天数保留
+- **fix(agent_tools)：工具分层判定**
+  - acquired 层只放显式 allow，`innate.deny` 真正生效
+  - 写/副作用工具（workspace_verify / refactor / db / cron_reload / dispatch / a2a / 生图…）默认 deny，不进 innate
+
+### 测试
+
+- 新增 `tests/test_session_bus.py`、`tests/test_orphan_tool_and_tail_merge.py`、
+  `tests/test_projection_audit.py`（保留策略）、`tests/test_agent_tools_layers.py` 扩展；
+  `tests/test_context_compact.py` fixture 改为更贴近真实 assistant tool_calls
+
 ## 1.0.24 (2026-11-25)
 
 - **fix(responses): reasoning item 缺失时降级重试**
