@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.26 (2026-12-29)
+
+- **fix(agent_tools)：无 tools.json / 只有 acquired.allow 的 agent 丢失 bash、file_write 等能力工具**
+  - 根因：`_INNATE_DENY_NAMES` 在 1.0.25 里把 bash/file_write/file_edit 等「能力工具」和
+    新增的「写/副作用工具」混在一张表里，`_default_innate_allowed()` 一律剔除；
+    而 `acquired` 层又改成「只放显式 allow」→ 没有 tools.json 的新 agent、
+    以及只有 `acquired.allow`（老 UI 保存形态）的 agent，bash 彻底消失
+  - 修复：拆成 `_INNATE_DENY_NAMES`（能力工具，无配置时仍给 innate）与
+    `_SIDE_EFFECT_DENY_NAMES`（写/副作用工具，始终默认拒绝）；
+    `_default_innate_allowed(all_names, configured=...)` 按「该 agent 是否显式配了
+    innate 层」决定是否套用能力工具 deny
+  - 判定 `configured` 只看 `tools.json` 的 `innate.allow/deny` 是否非空——
+    老 UI 只写 `acquired.allow`，不能算配置过
+  - 测试：`test_no_tools_json_keeps_capability_tools` /
+    `test_no_tools_json_side_effect_tools_denied` /
+    `test_tools_json_without_innate_still_gets_bash`；两条老用例补上 innate 前置
+
 ## 1.0.25 (2026-12-29)
 
 - **feat(session-bus)：会话间消息注入点 + `chat_ctx` / `session_call_chain` ContextVar**

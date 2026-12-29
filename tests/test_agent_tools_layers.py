@@ -43,7 +43,7 @@ def test_acquired_allow_adds_back(fake_home):
 
 
 def test_acquired_deny_wins(fake_home):
-    fake_home("c", {"acquired": {"allow": ["bash"], "deny": ["bash"]}})
+    fake_home("c", {"innate": {"deny": ["bash"]}, "acquired": {"allow": ["bash"], "deny": ["bash"]}})
     at.reset_agent_tools_cache()
     reg, _ = at.get_tools_for_agent("c")
     names = {t.name for t in reg.list_all()}
@@ -51,9 +51,39 @@ def test_acquired_deny_wins(fake_home):
 
 
 def test_acquired_prefix_allow(fake_home):
-    fake_home("d", {"acquired": {"allow_prefixes": ["browser_"]}})
+    fake_home("d", {"innate": {"deny": ["file_write"]}, "acquired": {"allow_prefixes": ["browser_"]}})
     at.reset_agent_tools_cache()
     reg, _ = at.get_tools_for_agent("d")
     names = {t.name for t in reg.list_all()}
     assert "browser_screenshot" in names
     assert "file_write" not in names
+
+
+def test_no_tools_json_keeps_capability_tools(fake_home):
+    """全新 agent（无 tools.json）必须仍有 bash/file_write 等能力工具。"""
+    at.reset_agent_tools_cache()
+    reg, _ = at.get_tools_for_agent("fresh")
+    names = {t.name for t in reg.list_all()}
+    assert "bash" in names
+    assert "file_write" in names
+    assert "file_edit" in names
+    # 写/副作用工具仍默认拒绝
+    assert "db" not in names
+    assert "image_generate" not in names
+
+
+def test_no_tools_json_side_effect_tools_denied(fake_home):
+    at.reset_agent_tools_cache()
+    reg, _ = at.get_tools_for_agent("fresh2")
+    names = {t.name for t in reg.list_all()}
+    for n in ("dispatch", "parallel", "hub_send", "a2a", "session_message"):
+        assert n not in names, n
+
+
+def test_tools_json_without_innate_still_gets_bash(fake_home):
+    """tools.json 只有 acquired.allow（老 UI 保存的形态）时，bash 仍应可用。"""
+    fake_home("old", {"acquired": {"allow": ["file_read"]}})
+    at.reset_agent_tools_cache()
+    reg, _ = at.get_tools_for_agent("old")
+    names = {t.name for t in reg.list_all()}
+    assert "bash" in names

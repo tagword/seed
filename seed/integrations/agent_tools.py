@@ -74,7 +74,14 @@ _INNATE_DENY_NAMES: set[str] = {
     "mcp_call",
     "apply_patch",
     "symbol_index_refresh",
-    # ── 写/副作用/越权工具：默认不进 innate，需 acquired.allow 显式授予 ──
+}
+
+# 写/副作用/越权工具：默认不进 innate，需 acquired.allow 显式授予。
+# 单独成表，便于 `_default_innate_allowed` 在「无 tools.json」时区分：
+#   - 老表里的 file_write/file_edit/bash… 属于「能力工具」，无 tools.json 时仍给 innate
+#     （否则全新 agent / 删掉 tools.json 的 agent 会连 bash 都没有）
+#   - 本表属于「危险工具」，无 tools.json 时也不给
+_SIDE_EFFECT_DENY_NAMES: set[str] = {
     "workspace_verify",      # 可执行任意 shell command → bash 的绕道
     "refactor",              # 重命名符号会改代码
     "scaffold",              # 生成文件
@@ -96,10 +103,19 @@ _INNATE_DENY_NAMES: set[str] = {
 }
 
 
-def _default_innate_allowed(all_names: set[str]) -> set[str]:
+def _default_innate_allowed(all_names: set[str], *, configured: bool = True) -> set[str]:
+    """Default innate set.
+
+    ``configured`` = 该 agent 有没有 tools.json（有 innate/acquired 规则）。
+    没有配置文件的 agent 走「兼容默认」：老表里的能力工具（bash/file_write/…）
+    仍进 innate，只有 ``_SIDE_EFFECT_DENY_NAMES`` 默认拒绝。
+    """
+    deny = _INNATE_DENY_NAMES | _SIDE_EFFECT_DENY_NAMES
+    if not configured:
+        deny = _SIDE_EFFECT_DENY_NAMES
     out: set[str] = set()
     for n in all_names:
-        if n in _INNATE_DENY_NAMES:
+        if n in deny:
             continue
         if _match_prefix(n, _INNATE_DENY_PREFIXES):
             continue
@@ -161,9 +177,20 @@ def get_tools_for_agent(agent_id: str) -> tuple[ToolRegistry, ToolExecutor]:
         return out
 
     raw = _load_tools_json(aid)
+    # 「配置过」= tools.json 里显式写了 innate 层（allow/deny 任一非空）。
+    # 老 UI 保存的形态只有 acquired.allow（没有 innate 键），这种不能算配置过，
+    # 否则 innate 默认集被换成「只给非危险工具」，bash/file_write 全没了。
+    _inn = raw.get("innate") if isinstance(raw, dict) else None
+    configured = bool(
+        isinstance(_inn, dict) and (_inn.get("allow") or _inn.get("deny"))
+    )
     innate_rule = _layer_rule(raw, "innate")
     acquired_rule = _layer_rule(raw, "acquired")
-    innate = _apply_rule(_default_innate_allowed(all_names), rule=innate_rule, all_names=all_names)
+    innate = _apply_rule(
+        _default_innate_allowed(all_names, configured=configured),
+        rule=innate_rule,
+        all_names=all_names,
+    )
     # acquired 层只放「显式 allow / allow_prefixes」的工具：默认 innate 集合之外的
     # 工具（含被 innate.deny 踢掉的）不会自动回到 acquired，否则 innate.deny 形同虚设。
     acquired_base = {
