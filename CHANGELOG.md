@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.28 (2026-12-31)
+
+- **feat(session_bus)：Protocol 增加 `create_project` / `create_session`**
+  - 宿主注入的 session bus 可自主新建项目与空会话，补齐 `session_message`
+    只能指向已有 `(project_id, session_id)` 的缺口
+  - Protocol 可选实现：老宿主未实现时工具侧按异常兜底报错，不影响既有四个方法
+
 ## 1.0.27 (2026-12-31)
 
 - **fix(mcp_client)：stdio 会话读超时后不再永久失步**

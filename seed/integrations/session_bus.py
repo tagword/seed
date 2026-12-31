@@ -32,6 +32,26 @@ class SessionBus(Protocol):
         """列出会话（只读）。返回 ``{"sessions": [...], "total": n}``。"""
         ...
 
+    def create_project(
+        self,
+        *,
+        caller: tuple[str, str, str],
+        name: str,
+        path: str = "",
+    ) -> dict[str, Any]:
+        """新建项目（归属 caller 的 agent）。返回 ``{"status": "ok", "project": {...}}``。"""
+        ...
+
+    def create_session(
+        self,
+        *,
+        caller: tuple[str, str, str],
+        project_id: str = "",
+        title: str = "",
+    ) -> dict[str, Any]:
+        """新建一个空会话并注册到项目。返回 ``{"status": "ok", "session_id": ..., "project_id": ...}``。"""
+        ...
+
     async def call(
         self,
         *,
