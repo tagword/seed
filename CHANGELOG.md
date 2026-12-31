@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.31 (2026-12-31)
+
+- **feat(project_state)：新增 `seed.core.project_state`** —— 项目级会话状态的路径与只读拼装助手
+  - `state_root(agent_id, project_id)` / `shard_path` / `read_shard` / `list_shards` / `compose_state_text`
+  - 布局与 `seed_tools.state_tools` 写入侧共享：`agents/<id>/projects-data/<pid>/state/{sessions,history,index.md}`
+  - `compose_state_text` 拼「本会话分片 + 同项目其它会话摘要」，供 compact 后注入 system prompt 使用
+  - 修正 `__version__` 与 pyproject 脱节（1.0.28 → 1.0.31）
+
 ## 1.0.30 (2026-12-31)
 
 - **feat(proj_reg/llm_sess)：会话列表带上 `archived` 标记**
