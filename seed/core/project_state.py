@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -97,3 +98,85 @@ def compose_state_text(
     if len(text) > max_chars:
         text = text[: max(0, max_chars - 20)].rstrip() + "\n…(已截断)"
     return text
+
+
+# ── 项目内 agent 工作状态（第二层）──────────────────────────────
+#
+# <project_root>/.codeagent/<agent_id>/state.md
+# 与「项目共享状态」区分：这份是该 agent 在这个项目里的工作状态，多 agent 同项目
+# 协作时各写各的，互不覆盖。project_root = registry 登记的 path，空则回退 cwd。
+
+_SAFE_AGENT_ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+
+
+def safe_agent_id(agent_id: str) -> str:
+    """路径安全的 agent_id；含路径分隔符/穿越返回空串。"""
+    aid = str(agent_id or "").strip()
+    if aid and _SAFE_AGENT_ID_RE.match(aid) and ".." not in aid:
+        return aid
+    return ""
+
+
+def project_root(agent_id: str, project_id: str = "") -> Path:
+    """项目工作根目录：registry path 非空用它，否则 cwd。"""
+    if project_id:
+        try:
+            from seed.core.proj_reg import resolve_project_path
+
+            raw = resolve_project_path(agent_id, project_id) or ""
+        except Exception:  # noqa: BLE001
+            raw = ""
+        if raw:
+            return Path(raw).expanduser().resolve()
+    return Path.cwd().resolve()
+
+
+def agent_state_path(agent_id: str, project_id: str = "") -> Path:
+    """项目内某 agent 的工作状态文件路径（agent_id 必须已通过 safe_agent_id）。"""
+    return project_root(agent_id, project_id) / ".codeagent" / agent_id / "state.md"
+
+
+def read_agent_state(agent_id: str, project_id: str = "") -> str:
+    """读项目内该 agent 的 state.md；不存在/不合法返回空串。"""
+    aid = safe_agent_id(agent_id)
+    if not aid:
+        return ""
+    p = agent_state_path(aid, project_id)
+    try:
+        return p.read_text(encoding="utf-8").strip() if p.is_file() else ""
+    except OSError:
+        return ""
+
+
+def list_agent_states(agent_id: str, project_id: str = "") -> list[dict[str, Any]]:
+    """列出项目内所有 agent 的 state.md 元信息（按 mtime 倒序）。"""
+    from datetime import datetime, timezone
+
+    ca = project_root(agent_id, project_id) / ".codeagent"
+    if not ca.is_dir():
+        return []
+    out: list[dict[str, Any]] = []
+    for aid_dir in sorted(ca.iterdir()):
+        sp = aid_dir / "state.md"
+        if not aid_dir.is_dir() or not sp.is_file():
+            continue
+        aid = safe_agent_id(aid_dir.name)
+        if not aid:
+            continue
+        try:
+            st = sp.stat()
+            text = sp.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        out.append(
+            {
+                "agent_id": aid,
+                "path": str(sp),
+                "chars": len(text),
+                "updated_at": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(
+                    timespec="seconds"
+                ),
+            }
+        )
+    out.sort(key=lambda r: r["updated_at"], reverse=True)
+    return out

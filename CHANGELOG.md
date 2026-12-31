@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.32 (2026-12-31)
+
+- **feat(project_state)：新增第二层「项目内 agent 工作状态」路径/读取助手**
+  - `safe_agent_id` / `project_root` / `agent_state_path` / `read_agent_state` / `list_agent_states`
+  - 路径 `<project_root>/.codeagent/<agent_id>/state.md`（project_root = registry path，空则 cwd）
+
 ## 1.0.31 (2026-12-31)
 
 - **feat(project_state)：新增 `seed.core.project_state`** —— 项目级会话状态的路径与只读拼装助手
