@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.29 (2026-12-31)
+
+- **feat(session_bus)：`SessionBus.call` Protocol 增加 `idempotency_key` / `result_contract`**
+  - `idempotency_key`：同 key 同目标不重复执行（重放/续等既有调用）
+  - `result_contract`：`default` = 结果契约（四字段 JSON），`none` = 纯文本
+
 ## 1.0.28 (2026-12-31)
 
 - **feat(session_bus)：Protocol 增加 `create_project` / `create_session`**

@@ -63,8 +63,14 @@ class SessionBus(Protocol):
         max_tool_rounds: int = 12,
         on_timeout: str = "keep",
         busy_policy: str = "reject",
+        idempotency_key: str = "",
+        result_contract: str = "default",
     ) -> dict[str, Any]:
-        """向目标会话发消息并取回结构化结果。"""
+        """向目标会话发消息并取回结构化结果。
+
+        ``idempotency_key``：同 key 同目标不重复执行（重放/续等已存在的调用）。
+        ``result_contract``：``default`` = 注入四字段 JSON 结果契约并解析回 ``structured``。
+        """
         ...
 
     async def status(
