@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.27 (2026-12-31)
 
 - **fix(mcp_client)：stdio 会话读超时后不再永久失步**
   - 根因：`_readline` 每次新建 daemon 线程读 stdout，超时后残留线程仍阻塞；
