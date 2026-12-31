@@ -129,8 +129,6 @@ def _cfg_capabilities(p: Dict[str, Any]) -> List[str]:
     if not out:
         ut = str(p.get("use_type") or "").strip().lower()
         out = [ut] if ut else ["chat"]
-    if "chat" not in out:
-        out.append("chat")
     return out
 
 

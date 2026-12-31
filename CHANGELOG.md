@@ -11,6 +11,7 @@
 
 - **feat(llm_presets)：preset 多能力 —— `capabilities` 列表，解除 `use_type` 单值互斥**
   - `_cfg_capabilities(p)`：优先 `capabilities`，其次按 `supports_*` 回推，兜底 `use_type` → `chat`
+  - 不再隐式补 `chat`：只勾了 `vision` / `image` 的 preset 保存后 capability 就只有它勾的那些
   - `save_presets` 写 `capabilities` 列表并按列表回写 `supports_*`；
     `_preset_to_cfg` 补 `supports_video_gen` 与 `capabilities`（老数据兼容）
 
