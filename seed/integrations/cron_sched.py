@@ -115,6 +115,26 @@ def _cron_outcome_matches_latest(
     return False
 
 
+def _cron_job_experience_disabled(jid: str) -> bool:
+    """Whether the cron job with ``jid`` opts out of episodic-memory logging.
+
+    Reads the job's ``log_experience`` field from the on-disk cron config.
+    Default (field absent / not a bool) => False (logging enabled), preserving
+    legacy behavior. Callers should treat a True return as "skip the log".
+    """
+    if not jid:
+        return False
+    try:
+        cfg = load_cron_config()
+    except Exception:
+        logger.exception("cron experience-disabled probe failed id=%s", jid)
+        return False
+    for j in cfg.get("jobs") or []:
+        if isinstance(j, dict) and str(j.get("id") or "").strip() == jid:
+            return bool(j.get("log_experience") is False)
+    return False
+
+
 def _log_cron_experience_sync(
     *,
     agent_id: str,
@@ -125,6 +145,11 @@ def _log_cron_experience_sync(
 ) -> None:
     """Write a cron run outcome to the agent's episodic memory (thread-safe)."""
     if _ea.pick_default("1", *_ea.MEMORY_LOG).lower() in ("0", "false", "no"):
+        return
+    # Per-job opt-out: meta tasks (experience-audit / experience-evolve) set
+    # log_experience=false so their runs don't pollute episodic memory.
+    if _cron_job_experience_disabled(jid):
+        logger.info("cron job id=%s: experience log disabled by job config (log_experience=false)", jid)
         return
     try:
         from seed.core.paths import agent_memory_dir
@@ -730,6 +755,10 @@ def save_cron_job(job: Dict[str, Any]) -> None:
         "session_id": str(job.get("session_id") or "").strip() or ("cron-" + jid),
         "prompt": str(job.get("prompt") or "").strip(),
     }
+    # Per-job opt-out for episodic-memory logging (meta tasks like
+    # experience-audit / experience-evolve set log_experience=false).
+    if "log_experience" in job:
+        entry["log_experience"] = bool(job.get("log_experience"))
     if job.get("timezone"):
         entry["timezone"] = str(job.get("timezone") or "").strip()
     mtr = job.get("max_tool_rounds")
@@ -809,6 +838,7 @@ def cron_status_for_ui() -> Dict[str, Any]:
             "project_id": str(j.get("project_id") or "").strip(),
             "max_tool_rounds": j.get("max_tool_rounds", 12),
             "max_continuations": j.get("max_continuations", 0),
+            "log_experience": bool(j.get("log_experience", True)),
         }
         title = str(j.get("title") or "").strip()
         if title:
@@ -991,7 +1021,8 @@ def run_cron_job_sync(job: Dict[str, Any]) -> None:
         except Exception:
             logger.exception("cron persist failed job=%s", jid)
         SESSIONS[mkey] = chat_sess
-        if _ea.pick_default("1", *_ea.MEMORY_LOG).lower() not in ("0", "false", "no"):
+        if (_ea.pick_default("1", *_ea.MEMORY_LOG).lower() not in ("0", "false", "no")
+                and not _cron_job_experience_disabled(jid)):
             try:
                 from seed.core.paths import agent_memory_dir
 

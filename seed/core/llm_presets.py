@@ -104,6 +104,36 @@ def load_presets() -> List[Dict[str, Any]]:
         return []
 
 
+_CFG_CAPABILITY_FLAGS = (
+    ("vision", "supports_vision"),
+    ("image", "supports_image_gen"),
+    ("audio", "supports_audio"),
+    ("speech", "supports_speech"),
+    ("music", "supports_music"),
+    ("video_gen", "supports_video_gen"),
+)
+
+
+def _cfg_capabilities(p: Dict[str, Any]) -> List[str]:
+    """preset → 能力列表：优先 capabilities 字段，其次按 supports_* 回推，兜底 chat。"""
+    caps = p.get("capabilities")
+    out: List[str] = []
+    if isinstance(caps, (list, tuple)):
+        for c in caps:
+            c = str(c).strip().lower()
+            if c and c not in out:
+                out.append(c)
+    for key, flag in _CFG_CAPABILITY_FLAGS:
+        if p.get(flag) is True and key not in out:
+            out.append(key)
+    if not out:
+        ut = str(p.get("use_type") or "").strip().lower()
+        out = [ut] if ut else ["chat"]
+    if "chat" not in out:
+        out.append("chat")
+    return out
+
+
 def save_presets(presets: List[Dict[str, Any]]) -> None:
     path = _presets_write_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -128,16 +158,12 @@ def save_presets(presets: List[Dict[str, Any]]) -> None:
             from seed.core.model_providers import normalize_provider_id
 
             entry["provider"] = normalize_provider_id(prov) or prov
-        if p.get("supports_vision") is True:
-            entry["supports_vision"] = True
-        if p.get("supports_image_gen") is True:
-            entry["supports_image_gen"] = True
-        if p.get("supports_audio") is True:
-            entry["supports_audio"] = True
-        if p.get("supports_speech") is True:
-            entry["supports_speech"] = True
-        if p.get("supports_music") is True:
-            entry["supports_music"] = True
+        # 多能力：capabilities 列表（老数据只有 use_type / supports_* 时按 flags 回推）
+        caps = _cfg_capabilities(p)
+        entry["capabilities"] = caps
+        for key, flag in _CFG_CAPABILITY_FLAGS:
+            if key in caps:
+                entry[flag] = True
         if p.get("max_tokens") is not None:
             try:
                 entry["max_tokens"] = int(p["max_tokens"])
@@ -197,6 +223,9 @@ def _preset_to_cfg(p: Dict[str, Any]) -> Dict[str, Any]:
         "supports_audio": p.get("supports_audio") is True,
         "supports_speech": p.get("supports_speech") is True,
         "supports_music": p.get("supports_music") is True,
+        "supports_video_gen": p.get("supports_video_gen") is True,
+        # 多能力列表（兼容：老数据只有 supports_* 时按 flags 回推）
+        "capabilities": _cfg_capabilities(p),
     }
 
 
