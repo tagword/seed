@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **feat(llm_presets)：preset 多能力 —— `capabilities` 列表，解除 `use_type` 单值互斥**
+  - `_cfg_capabilities(p)`：优先 `capabilities`，其次按 `supports_*` 回推，兜底 `use_type` → `chat`
+  - `save_presets` 写 `capabilities` 列表并按列表回写 `supports_*`；
+    `_preset_to_cfg` 补 `supports_video_gen` 与 `capabilities`（老数据兼容）
+
+- **feat(cron)：job 级 `log_experience` 开关 —— meta 任务不污染情景记忆**
+  - `_cron_job_experience_disabled(jid)`：读 job 的 `log_experience`，缺省 = 开启（兼容老行为）
+  - `save_cron_job` 持久化该字段；`cron_status_for_ui` 回显给前端
+  - 两处经验日志入口（`_log_cron_experience_sync` / `run_cron_job_sync`）按 job 配置跳过
+  - 测试：`tests/test_cron_log_experience.py` 7 passed
+
 ## 1.0.26 (2026-12-29)
 
 - **fix(agent_tools)：无 tools.json / 只有 acquired.allow 的 agent 丢失 bash、file_write 等能力工具**
