@@ -421,12 +421,8 @@ def generate(
     # configured ``context_len`` when VRAM limits the cache.
     ctx = int(_ea.pick_default("262144", *_ea.LLM_CONTEXT_SIZE) or "262144")
     if ctx > 0:
-        body = json.dumps(
-            {"messages": params["messages"], "tools": tools or []},
-            ensure_ascii=False,
-        )
         div = int(_ea.pick_default("3", *_ea.LLM_INPUT_TOKEN_EST_DIVISOR))
-        est_in = max(1, len(body.encode("utf-8")) // max(div, 1))
+        est_in = _estimate_input_tokens(params["messages"], tools, div)
         margin = int(_ea.pick_default("8192", *_ea.LLM_CONTEXT_MARGIN))
         cap = ctx - est_in - margin
         req = get_max_tokens(params)
@@ -1673,6 +1669,30 @@ class LLMError(Exception):
 
 _default_executor: Optional[LLMAPIExecutor] = None
 _executor_env_key: Optional[Tuple[str, str, str, str, str, str]] = None
+
+
+def _estimate_input_tokens(messages: Any, tools: Any, div: int) -> int:
+    """输入 token 估算：图片按固定额度计，不按 base64 字节计。
+
+    data URL 内联图片约 1MB，按 len(body)//div 会虚报成 30 万 token，把 max_tokens
+    压到 1，模型只吐 1 个 reasoning token（vision_analyze 空响应）。
+    """
+    text_msgs = []
+    n_images = 0
+    for m in messages or []:
+        if isinstance(m, dict) and isinstance(m.get("content"), list):
+            parts = []
+            for part in m["content"]:
+                if isinstance(part, dict) and part.get("type") in ("image_url", "image"):
+                    n_images += 1
+                else:
+                    parts.append(part)
+            m = {**m, "content": parts or ""}
+        text_msgs.append(m)
+    body = json.dumps({"messages": text_msgs, "tools": tools or []}, ensure_ascii=False)
+    est = max(1, len(body.encode("utf-8")) // max(div, 1))
+    per_img = int(_ea.pick_default("1200", "CODEAGENT_LLM_IMAGE_TOKEN_EST") or "1200")
+    return est + n_images * per_img
 
 
 def get_llm_executor(

@@ -250,3 +250,27 @@ def test_generate_drops_repetition_penalty_before_sending(monkeypatch) -> None:
 
     assert content == "ok"
     assert "repetition_penalty" not in captured["json"]
+
+
+def test_estimate_input_tokens_counts_image_as_allowance() -> None:
+    """data URL 图片不能按 base64 字节折算 token（否则 max_tokens 被压到 1，vision 空响应）"""
+    big = "A" * 900_000
+    msgs = [{
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "看图"},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + big}},
+        ],
+    }]
+    est = llm_exec._estimate_input_tokens(msgs, None, 3)
+    assert est < 5000, est
+
+    plain = [{"role": "user", "content": "看图"}]
+    assert llm_exec._estimate_input_tokens(plain, None, 3) < 100
+
+
+def test_estimate_input_tokens_scales_with_image_count() -> None:
+    p = {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}}
+    one = llm_exec._estimate_input_tokens([{"role": "user", "content": [p]}], None, 3)
+    two = llm_exec._estimate_input_tokens([{"role": "user", "content": [p, p]}], None, 3)
+    assert two - one >= 1000
