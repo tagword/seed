@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.37 (2026-12-31)
+
+- **feat(compact)：效果调试开关 + 数值参数（默认值 = 当前行为，0/改值用于 A/B 对比）**
+  - 开关（0 = 回退旧行为）：`SEED_CONTEXT_COMPACT_SAFE_UNITS`（安全压缩单元切分）、
+    `SEED_CONTEXT_COMPACT_PIN_USER_TEXT`（用户原始指令 pin）、`SEED_CONTEXT_COMPACT_TIERED_BUDGET`（三级预算）
+  - 数值参数：`SEED_CONTEXT_COMPACT_PIN_MAX_CHARS`(16000)、`SEED_CONTEXT_COMPACT_FORCE_RATIO`(0.85)、
+    `SEED_CONTEXT_COMPACT_EMERGENCY_RATIO`(0.95)、`SEED_CONTEXT_COMPACT_ADAPTIVE_TRIGGER_FACTOR`(1.5)、
+    `SEED_CONTEXT_COMPACT_ADAPTIVE_TOOL_RATIO`(0.75)
+  - 压缩日志一行带全量决策字段：`tier / budget_tokens / cut_reason / pinned_user_chars / summary_chars / adaptive / switches`
+
 ## 1.0.36 (2026-12-31)
 
 - **chore(lint)：ruff 基线 1635 → 0（无行为变更）**

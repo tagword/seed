@@ -1031,6 +1031,44 @@ def _context_compact_adaptive_keep_enabled() -> bool:
     )
 
 
+def _compact_env_float(default: float, *keys: str) -> float:
+    """Parse first non-empty env key as float; fall back to ``default``."""
+    raw = _ea.pick_nonempty(*keys)
+    if not raw:
+        return float(default)
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _compact_env_int(default: int, *keys: str) -> int:
+    """Parse first non-empty env key as int; fall back to ``default``."""
+    raw = _ea.pick_nonempty(*keys)
+    if not raw:
+        return int(default)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return int(default)
+
+
+# ── 效果调试开关（默认 1 = 当前行为；0 = 回退旧行为，用于 A/B 对比）──
+def _context_compact_safe_units_enabled() -> bool:
+    """SEED_CONTEXT_COMPACT_SAFE_UNITS: 安全压缩单元切分（0 = 只按 user 轮切）。"""
+    return _ea.env_truthy(*_ea.CONTEXT_COMPACT_SAFE_UNITS, default="1")
+
+
+def _context_compact_pin_user_enabled() -> bool:
+    """SEED_CONTEXT_COMPACT_PIN_USER_TEXT: 用户原始指令原文 pin 进 compact block。"""
+    return _ea.env_truthy(*_ea.CONTEXT_COMPACT_PIN_USER_TEXT, default="1")
+
+
+def _context_compact_tiered_budget_enabled() -> bool:
+    """SEED_CONTEXT_COMPACT_TIERED_BUDGET: normal/force/emergency 三级预算（0 = 单档）。"""
+    return _ea.env_truthy(*_ea.CONTEXT_COMPACT_TIERED_BUDGET, default="1")
+
+
 def _api_prompt_tokens(
     messages: list[dict[str, Any]],
     *,
@@ -1491,16 +1529,18 @@ def effective_keep_user_rounds(
     reasons: list[str] = []
     if not _context_compact_adaptive_keep_enabled():
         return keep, ""
-    if trigger_tokens >= int(min_tokens * 1.5):
+    trigger_factor = _compact_env_float(1.5, *_ea.CONTEXT_COMPACT_ADAPTIVE_TRIGGER_FACTOR)
+    tool_ratio_thr = _compact_env_float(0.75, *_ea.CONTEXT_COMPACT_ADAPTIVE_TOOL_RATIO)
+    if trigger_tokens >= int(min_tokens * trigger_factor):
         new_keep = max(1, keep - 1)
         if new_keep < keep:
             keep = new_keep
-            reasons.append("trigger>=1.5x_min")
-    if recent_tool_char_ratio >= 0.75:
+            reasons.append(f"trigger>={trigger_factor:g}x_min")
+    if recent_tool_char_ratio >= tool_ratio_thr:
         new_keep = max(1, keep - 1)
         if new_keep < keep:
             keep = new_keep
-            reasons.append("tool_ratio>=0.75")
+            reasons.append(f"tool_ratio>={tool_ratio_thr:g}")
     return keep, ",".join(reasons)
 
 
@@ -1535,12 +1575,15 @@ def _compact_tier_and_budget(
     cur_tokens: int,
     model_name: str | None = None,
 ) -> tuple[str, int]:
-    """Tiered recent-token budget: normal / force (>=85%) / emergency (>=95%).
+    """Tiered recent-token budget: normal / force / emergency.
 
-    Budgets are env-configurable:
+    Budgets and tier thresholds are env-configurable:
       SEED_CONTEXT_COMPACT_RECENT_TOKEN_BUDGET    (default 20000, normal)
-      SEED_CONTEXT_COMPACT_FORCE_TOKEN_BUDGET     (default 8000,  >=85% context)
-      SEED_CONTEXT_COMPACT_EMERGENCY_TOKEN_BUDGET (default 2000,  >=95% context)
+      SEED_CONTEXT_COMPACT_FORCE_TOKEN_BUDGET     (default 8000,  >=FORCE_RATIO)
+      SEED_CONTEXT_COMPACT_EMERGENCY_TOKEN_BUDGET (default 2000,  >=EMERGENCY_RATIO)
+      SEED_CONTEXT_COMPACT_FORCE_RATIO            (default 0.85)
+      SEED_CONTEXT_COMPACT_EMERGENCY_RATIO        (default 0.95)
+      SEED_CONTEXT_COMPACT_TIERED_BUDGET=0        (single normal budget, no tiers)
     """
     limit = _resolve_context_limit(model_name)
     ratio = (cur_tokens / limit) if limit > 0 else 0.0
@@ -1557,13 +1600,22 @@ def _compact_tier_and_budget(
         "SEED_CONTEXT_COMPACT_RECENT_TOKEN_BUDGET",
         "CODEAGENT_CONTEXT_COMPACT_RECENT_TOKEN_BUDGET",
     )
-    if ratio >= 0.95:
+    if not _context_compact_tiered_budget_enabled():
+        return "normal", budget_normal
+    force_ratio = max(
+        0.1, min(0.99, _compact_env_float(0.85, *_ea.CONTEXT_COMPACT_FORCE_RATIO))
+    )
+    emergency_ratio = max(
+        force_ratio,
+        min(0.99, _compact_env_float(0.95, *_ea.CONTEXT_COMPACT_EMERGENCY_RATIO)),
+    )
+    if ratio >= emergency_ratio:
         return "emergency", _int_key(
             "2000",
             "SEED_CONTEXT_COMPACT_EMERGENCY_TOKEN_BUDGET",
             "CODEAGENT_CONTEXT_COMPACT_EMERGENCY_TOKEN_BUDGET",
         )
-    if ratio >= 0.85:
+    if ratio >= force_ratio:
         return "force", _int_key(
             "8000",
             "SEED_CONTEXT_COMPACT_FORCE_TOKEN_BUDGET",
@@ -1578,11 +1630,20 @@ def _compact_select_cut(
     user_idx: list[int],
     effective_keep: int,
     budget_tokens: int,
+    safe_units: bool = True,
 ) -> tuple[int, int, int, str]:
     """Pick a safe cut index (unit start) honoring both floors and the token budget.
 
+    ``safe_units=False`` restores the legacy behavior (cut only at a user message
+    boundary — a long tool loop inside one user round can then never be cut).
+
     Returns ``(cut, unit_cut, unit_count, reason)``.
     """
+    if not safe_units:
+        if not user_idx:
+            return 0, 0, 0, "legacy-no-user"
+        idx = max(0, len(user_idx) - max(1, int(effective_keep)))
+        return user_idx[idx], idx, len(user_idx), "legacy-rounds"
     starts = _split_compact_units(body)
     if not starts:
         return 0, 0, 0, "no-units"
@@ -1610,13 +1671,21 @@ def _compact_select_cut(
     return starts[unit_cut], unit_cut, len(starts), reason
 
 
-def _compact_pinned_user_text(old: list[dict[str, Any]], *, max_chars: int = 16000) -> str:
+def _compact_pinned_user_text(
+    old: list[dict[str, Any]], *, max_chars: int | None = None
+) -> str:
     """Verbatim text of the most recent real user instruction inside ``old``.
 
     User intent protection: even when a user round is cut away by the budget,
     the instruction itself stays in the compact block (never summarised away).
     Auto-continue nudge messages are skipped.
+
+    ``SEED_CONTEXT_COMPACT_PIN_MAX_CHARS`` (default 16000) caps the pinned text.
     """
+    if max_chars is None:
+        max_chars = max(
+            200, _compact_env_int(16000, *_ea.CONTEXT_COMPACT_PIN_MAX_CHARS)
+        )
     for m in reversed(old):
         if not isinstance(m, dict) or m.get("role") != "user":
             continue
@@ -1827,10 +1896,15 @@ def maybe_compact_context_messages(
         user_idx=user_idx,
         effective_keep=effective_keep,
         budget_tokens=_budget_tokens,
+        safe_units=_context_compact_safe_units_enabled(),
     )
     old = body[:cut]
     recent = body[cut:]
-    _pinned_user = _compact_pinned_user_text(old) if old else ""
+    _pinned_user = (
+        _compact_pinned_user_text(old)
+        if (old and _context_compact_pin_user_enabled())
+        else ""
+    )
     if not old:
         recent_stats = _compact_recent_tail_for_projection(
             recent,
@@ -1989,9 +2063,23 @@ def maybe_compact_context_messages(
         }
     )
     logger.info(
-        "Context compact: dropped %s messages, kept %s user rounds verbatim",
+        "Context compact: dropped=%s kept_rounds=%s tier=%s budget_tokens=%s "
+        "cut_reason=%s pinned_user_chars=%s summary_chars=%s recent_after_chars=%s "
+        "adaptive=%s switches=%s",
         len(old),
         effective_keep,
+        _tier,
+        _budget_tokens,
+        _cut_reason,
+        len(_pinned_user),
+        len(combined),
+        recent_stats["after"],
+        adaptive_reason or "-",
+        (
+            f"safe_units={int(_context_compact_safe_units_enabled())},"
+            f"pin={int(_context_compact_pin_user_enabled())},"
+            f"tiered={int(_context_compact_tiered_budget_enabled())}"
+        ),
     )
 
     # ── 返回压缩信息供调用者写回 chat_sess.messages ──
