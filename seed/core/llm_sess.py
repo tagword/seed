@@ -588,6 +588,7 @@ def _meta_row_from_cache(
             "display_title": str(cached_meta.get("display_title") or "未命名对话")[:80],
             "channel": str(cached_meta.get("channel") or "Web 聊天")[:48],
             "context_usage": cached_meta.get("context_usage"),
+            "archived": bool(cached_meta.get("archived")),
             "project_id": project_id,
         }
     # 缓存缺失，回退加载 JSON

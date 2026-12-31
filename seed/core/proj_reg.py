@@ -534,13 +534,14 @@ def list_project_sessions_meta(
     """返回项目下所有会话的缓存元信息 dict[session_id, meta]。"""
     conn = _get_conn(agent_id)
     cur = conn.execute(
-        """SELECT session_id, display_title, updated_at, message_count, preview, channel, context_usage
+        """SELECT session_id, display_title, updated_at, message_count, preview, channel, context_usage, archived
            FROM session_meta WHERE project_id = ? ORDER BY updated_at DESC""",
         (project_id,),
     )
     out: Dict[str, Dict[str, Any]] = {}
     for r in cur.fetchall():
         row = dict(r)
+        row["archived"] = bool(row.get("archived"))
         # 反序列化 context_usage
         raw_cu = row.pop("context_usage", None)
         if isinstance(raw_cu, str) and raw_cu.strip():

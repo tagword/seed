@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.30 (2026-12-31)
+
+- **feat(proj_reg/llm_sess)：会话列表带上 `archived` 标记**
+  - `list_project_sessions_meta` SELECT 增 `archived`（bool）
+  - `list_stored_sessions_meta` 的快路径行新增 `archived` 字段
+  - `SessionBus` Protocol：`list_sessions(..., include_archived=False)` + 新方法 `archive_session`
+
 ## 1.0.29 (2026-12-31)
 
 - **feat(session_bus)：`SessionBus.call` Protocol 增加 `idempotency_key` / `result_contract`**

@@ -28,8 +28,23 @@ class SessionBus(Protocol):
         project_id: str = "",
         query: str = "",
         limit: int = 30,
+        include_archived: bool = False,
     ) -> dict[str, Any]:
-        """列出会话（只读）。返回 ``{"sessions": [...], "total": n}``。"""
+        """列出会话（只读）。返回 ``{"sessions": [...], "total": n}``。
+
+        已归档会话默认不返回；``include_archived=True`` 时一并返回。
+        """
+        ...
+
+    def archive_session(
+        self,
+        *,
+        caller: tuple[str, str, str],
+        session_id: str,
+        project_id: str = "",
+        archived: bool = True,
+    ) -> dict[str, Any]:
+        """归档 / 取消归档会话。返回 ``{"status": "ok", "archived": bool, "found": bool}``。"""
         ...
 
     def create_project(
