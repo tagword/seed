@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **fix(mcp_client)：stdio 会话读超时后不再永久失步**
+  - 根因：`_readline` 每次新建 daemon 线程读 stdout，超时后残留线程仍阻塞；
+    且超时后会话不重置 —— 下一次响应对不上 id，后续调用全部超时
+  - 修复：每个子进程一个常驻读线程 + 队列；读超时 → 杀掉子进程并清空会话，
+    下次调用 `_start()` 自动重开（自愈）；`_request` 用 monotonic deadline 递减等待
+  - 测试：`tests/test_mcp_client.py::test_stdio_timeout_recovers_on_next_call`
+
 - **feat(llm_presets)：preset 多能力 —— `capabilities` 列表，解除 `use_type` 单值互斥**
   - `_cfg_capabilities(p)`：优先 `capabilities`，其次按 `supports_*` 回推，兜底 `use_type` → `chat`
   - `save_presets` 写 `capabilities` 列表并按列表回写 `supports_*`；

@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
 import subprocess
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -62,6 +64,8 @@ class MCPStdioSession:
         self._req_id = 0
         self._ready = False
         self._stderr_thread: Optional[threading.Thread] = None
+        # 单读线程 + 队列：每次读都新建线程会让超时后的残留线程抢走后续响应（会话失步）
+        self._lines: Optional[queue.Queue[Optional[str]]] = None
 
     def _attach_stderr_drain(self) -> None:
         """Prevent subprocess blocking when uvx/MCP writes progress to stderr."""
@@ -106,6 +110,7 @@ class MCPStdioSession:
         except OSError as e:
             raise MCPError(f"Failed to start MCP server {self.cfg.server_id}: {e}") from e
         self._attach_stderr_drain()
+        self._start_reader()
         self._ready = False
         self._initialize()
 
@@ -125,26 +130,51 @@ class MCPStdioSession:
             self._proc = None
             self._ready = False
 
-    def _readline(self, timeout: float) -> str:
-        if self._proc is None or self._proc.stdout is None:
-            raise MCPError("MCP process not running")
-        stream = self._proc.stdout
-        box: list[Optional[str]] = [None]
+    def _start_reader(self) -> None:
+        """为当前子进程起一个常驻读线程，把 stdout 行放进队列。"""
+        proc = self._proc
+        if proc is None or proc.stdout is None:
+            return
+        q: queue.Queue[Optional[str]] = queue.Queue()
+        self._lines = q
+        sid = self.cfg.server_id
 
         def _reader() -> None:
-            box[0] = stream.readline()
+            try:
+                for line in proc.stdout:
+                    q.put(line)
+            except Exception:
+                logger.debug("MCP %s stdout reader ended", sid, exc_info=True)
+            finally:
+                q.put(None)  # EOF 哨兵
 
-        t = threading.Thread(target=_reader, daemon=True)
-        t.start()
-        t.join(timeout)
-        if t.is_alive():
-            hint = (
+        threading.Thread(target=_reader, daemon=True).start()
+
+    def _drop_session(self, why: str) -> None:
+        """超时/失步后杀掉子进程并清空会话，下次调用 _start() 会重开干净进程。"""
+        logger.warning("MCP %s session dropped: %s", self.cfg.server_id, why)
+        proc, self._proc = self._proc, None
+        self._lines = None
+        self._ready = False
+        if proc is not None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    def _readline(self, timeout: float) -> str:
+        q = self._lines
+        if self._proc is None or q is None:
+            raise MCPError("MCP process not running")
+        try:
+            line = q.get(timeout=max(0.0, timeout))
+        except queue.Empty:
+            self._drop_session(f"read timeout after {timeout}s")
+            raise MCPError(
                 f"MCP read timeout ({timeout}s) on {self.cfg.server_id}. "
                 "首次用 uvx 拉包可能要 1–3 分钟，请增大 SEED_MCP_INIT_TIMEOUT 或先在终端执行："
                 f" {' '.join(self.cfg.argv())}"
-            )
-            raise MCPError(hint)
-        line = box[0]
+            ) from None
         if line is None or line == "":
             raise MCPError(f"MCP server {self.cfg.server_id} closed stdout")
         return line
@@ -167,9 +197,10 @@ class MCPStdioSession:
                 "params": params if params is not None else {},
             }
         )
-        deadline = timeout
+        deadline = time.monotonic() + timeout
         while True:
-            raw = self._readline(deadline)
+            remaining = max(0.0, deadline - time.monotonic())
+            raw = self._readline(remaining)
             stripped = raw.strip()
             if not stripped:
                 continue

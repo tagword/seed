@@ -50,6 +50,23 @@ def test_mcp_stdio_list_and_call(tmp_path, monkeypatch) -> None:
         sess.close()
 
 
+def test_stdio_timeout_recovers_on_next_call() -> None:
+    """读超时后会话失步：必须杀掉子进程，下次调用自动重开，而不是永久卡死。"""
+    from seed.integrations.mcp_client import MCPError
+
+    cfg = MCPServerConfig(server_id="fake", command=sys.executable, args=[str(_FAKE)])
+    sess = MCPStdioSession(cfg)
+    try:
+        with pytest.raises(MCPError):
+            sess.call_tool("echo", {"text": "slow"}, timeout=0.5)
+        # 超时后会话被丢弃
+        assert sess._proc is None
+        out = sess.call_tool("echo", {"text": "after-timeout"}, timeout=15)
+        assert "echo:after-timeout" in out
+    finally:
+        sess.close()
+
+
 def test_probe_mcp_server_config(tmp_path, monkeypatch) -> None:
     from seed.integrations.mcp_client import probe_mcp_server_config
 

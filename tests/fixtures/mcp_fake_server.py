@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 
 
 def write(obj: dict) -> None:
@@ -55,6 +56,8 @@ def main() -> None:
             params = req.get("params") or {}
             args = params.get("arguments") or {}
             text = str(args.get("text") or "")
+            if text == "slow":
+                time.sleep(5)
             write(
                 {
                     "jsonrpc": "2.0",
