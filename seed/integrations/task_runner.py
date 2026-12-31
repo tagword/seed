@@ -170,6 +170,7 @@ async def run_agent_task(ctx: RunContext) -> TaskResult:
                     messages=api_msgs,
                     registry=reg,
                     max_tool_rounds=chunk_rounds,
+                    on_compact=lambda _cr: persist_compact_summary(chat_sess.messages, _cr),
                 )
                 total_rounds_done += chunk_rounds
                 tools_used = chunk_tools  # last chunk wins

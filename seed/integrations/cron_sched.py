@@ -404,7 +404,6 @@ async def _run_cron_job_async(job: Dict[str, Any]) -> None:
         merge_llm_tail_into_full,
         persist_compact_summary,
         run_llm_tool_loop,
-        strip_ephemeral_message_fields,
     )
     from seed.core.agent_context import clear_active_project_episodic, set_active_llm_session
     from seed.core.llm_exec import LLMError
@@ -476,7 +475,7 @@ async def _run_cron_job_async(job: Dict[str, Any]) -> None:
             persisted_context_usage=_prev_cu if isinstance(_prev_cu, dict) else None,
         )
         persist_compact_summary(chat_sess.messages, compact_result)
-        strip_ephemeral_message_fields(api_msgs)
+        # 不 strip：_source_idx/_auto_continue_nudge 在 mid-loop 压缩里还要用
         await asyncio.to_thread(
             finalize_episodic_for_llm,
             api_msgs,
@@ -495,6 +494,7 @@ async def _run_cron_job_async(job: Dict[str, Any]) -> None:
             messages=api_msgs,
             registry=reg,
             max_tool_rounds=cron_max_rounds,
+            on_compact=lambda _cr: persist_compact_summary(chat_sess.messages, _cr),
         )
         merge_llm_tail_into_full(chat_sess.messages, api_msgs, n_before)
         # ── 回写 context_usage（与 WebUI 一致），供下次 cron 循环前压缩触发 ──
@@ -907,7 +907,6 @@ def run_cron_job_sync(job: Dict[str, Any]) -> None:
         merge_llm_tail_into_full,
         persist_compact_summary,
         run_llm_tool_loop,
-        strip_ephemeral_message_fields,
     )
     from seed.core.agent_context import clear_active_project_episodic, set_active_llm_session
     from seed.core.llm_exec import LLMError
@@ -974,7 +973,7 @@ def run_cron_job_sync(job: Dict[str, Any]) -> None:
             persisted_context_usage=_prev_cu if isinstance(_prev_cu, dict) else None,
         )
         persist_compact_summary(chat_sess.messages, compact_result)
-        strip_ephemeral_message_fields(api_msgs)
+        # 不 strip：_source_idx/_auto_continue_nudge 在 mid-loop 压缩里还要用
         finalize_episodic_for_llm(
             api_msgs,
             chat_sess.metadata,
@@ -993,6 +992,7 @@ def run_cron_job_sync(job: Dict[str, Any]) -> None:
                 messages=api_msgs,
                 registry=reg,
                 max_tool_rounds=cron_max_rounds,
+                on_compact=lambda _cr: persist_compact_summary(chat_sess.messages, _cr),
             )
         )
         merge_llm_tail_into_full(chat_sess.messages, api_msgs, n_before)

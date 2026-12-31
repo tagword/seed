@@ -357,3 +357,116 @@ def test_chat_user_rounds_trims_when_set(tmp_path: Path, monkeypatch: pytest.Mon
     assert sum(1 for m in api if m.get("role") == "user") == 3
     user_contents = [m["content"] for m in api if m.get("role") == "user"]
     assert user_contents == ["u7", "u8", "u9"]
+
+
+def test_persist_compact_summary_prefers_identity_over_stale_source_idx(seed_home: Path) -> None:
+    """投影被压缩后位置号会指向别的消息：写回必须按消息身份定位。"""
+    from seed.core.agent_runtime import _message_tail_identity
+
+    full = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "u0"},
+        {"role": "assistant", "content": "a0"},
+        {"role": "user", "content": "u1"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "u2"},
+        {"role": "assistant", "content": "a2"},
+    ]
+    result = {
+        "compact_summary": "S",
+        "boundary_source_idx": 2,  # 陈旧下标 → a0
+        "boundary_identity": _message_tail_identity(full[4]),  # 身份 → a1
+    }
+    assert persist_compact_summary(full, result) is True
+    assert "S" in full[4]["_compact_summary"]
+    assert "_compact_summary" not in full[2]
+
+
+def test_persist_compact_summary_falls_back_to_earlier_identity(seed_home: Path) -> None:
+    """边界消息尚未落盘（循环内新消息）时，锚定更早的已落盘消息。"""
+    from seed.core.agent_runtime import _message_tail_identity
+
+    full = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "u0"},
+        {"role": "assistant", "content": "a0"},
+    ]
+    unknown = {"role": "assistant", "content": "not-yet-persisted"}
+    result = {
+        "compact_summary": "S",
+        "boundary_source_idx": None,
+        "boundary_identity": _message_tail_identity(unknown),
+        "boundary_fallback_identities": [_message_tail_identity(full[2])],
+    }
+    assert persist_compact_summary(full, result) is True
+    assert "S" in full[2]["_compact_summary"]
+
+
+def test_persist_compact_summary_refuses_unmatched_identity(seed_home: Path) -> None:
+    from seed.core.agent_runtime import _message_tail_identity
+
+    full = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "u0"},
+        {"role": "assistant", "content": "a0"},
+    ]
+    result = {
+        "compact_summary": "S",
+        "boundary_source_idx": 1,
+        "boundary_identity": _message_tail_identity({"role": "user", "content": "nope"}),
+    }
+    assert persist_compact_summary(full, result) is False
+    assert all("_compact_summary" not in m for m in full)
+
+
+def test_compact_without_source_idx_does_not_guess_persisted_index(seed_home: Path) -> None:
+    """旧调用方在循环前 strip 掉 _source_idx 后，不得拿投影下标当持久化下标。"""
+    full = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "u1" + "x" * 800},
+        {"role": "assistant", "content": "a1" + "y" * 800},
+        {"role": "user", "content": "u2" + "x" * 800},
+        {"role": "assistant", "content": "a2" + "y" * 800},
+        {"role": "user", "content": "u3" + "x" * 800},
+        {"role": "assistant", "content": "a3" + "y" * 800},
+    ]
+    api = build_api_projection_messages(full)
+    strip_ephemeral_message_fields(api)
+
+    result = maybe_compact_context_messages(api, _llm("sum"), api_prompt_tokens=5000)
+
+    assert result is not None
+    assert result["boundary_source_idx"] is None
+    assert result["boundary_identity"]
+    assert persist_compact_summary(full, result) is True
+    written = [i for i, m in enumerate(full) if "sum" in str(m.get("_compact_summary", ""))]
+    assert len(written) == 1
+    assert written[0] == 2  # a1（唯一保留区前的最后一条）
+
+
+def test_auto_continue_nudge_not_pinned_as_user_instruction(seed_home: Path) -> None:
+    """轮次用尽的续跑 nudge 不得被当成「用户原始指令」pin 进摘要。"""
+    nudge = "上一段用完了 16 轮工具调用预算，任务尚未完成。请继续未完成的工作，不要停下来征询。"
+    api = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "real ask one " + "x" * 800},
+        {"role": "assistant", "content": "a1 " + "y" * 800},
+        {"role": "user", "content": nudge, "_auto_continue_nudge": True},
+        {"role": "assistant", "content": "a2 " + "y" * 800},
+        {"role": "user", "content": "real ask two " + "x" * 800},
+        {"role": "assistant", "content": "a3 " + "y" * 800},
+    ]
+
+    result = maybe_compact_context_messages(api, _llm("sum"), api_prompt_tokens=5000)
+
+    assert result is not None
+    assert "real ask one" in result["compact_summary"]
+    assert nudge not in result["compact_summary"]
+
+
+def test_auto_continue_nudge_prefix_list_covers_budget_nudge(seed_home: Path) -> None:
+    from seed.core.agent_runtime import _is_auto_continue_nudge_message
+
+    # 无 _auto_continue_nudge 标记的历史消息（旧会话）也能按前缀识别
+    msg = {"role": "user", "content": "上一段用完了 16 轮工具调用预算，任务尚未完成。"}
+    assert _is_auto_continue_nudge_message(msg) is True

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.35 (2026-12-31)
+
+- **fix(compact)：摘要写错消息 — 压缩锚点改用消息身份**
+  - 投影消息的 `_source_idx` 被调用方 strip 后，`maybe_compact_context_messages` 退回投影下标，
+    `persist_compact_summary` 又把它当持久化下标 → 摘要贴到别的消息上
+  - 现在映射不到时 `boundary_source_idx` 留空；返回 `boundary_identity` / `boundary_fallback_identities`，
+    写回时按身份回找（边界未落盘则锚定更早的已落盘消息，身份全不匹配则放弃写入）
+- **fix(compact)：轮次用尽续跑 nudge 不再被当作「用户原始指令」pin 进摘要**
+  - `_compact_pinned_user_text` 改用 `_is_auto_continue_nudge_message`（标记 + 前缀识别），
+    补上前缀「上一段用完了」「【未完成事项】」「【策略切换触发】」
+- **fix(compact)：task_runner / cron_sched 补齐 `on_compact` 回调** — mid-loop 压缩写回 `_compact_summary`；
+  `cron_sched` 不再在工具循环前 strip 掉 `_source_idx`
+
 ## 1.0.34 (2026-12-31)
 
 - **feat(compact)：安全压缩单元切分 — 单 user 轮内的长工具循环也能压缩**

@@ -631,6 +631,12 @@ def _clean_orphaned_tool_results(messages: List[Dict[str, Any]]) -> None:
 _AUTO_CONTINUE_NUDGE_PREFIXES = (
     "请继续完成未完成事项",
     "上一段连续在",
+    # 「轮次用尽」续跑文案（chat_turn 的 _pending_nudge）
+    "上一段用完了",
+    # build_continue_nudge（未完成事项清单）
+    "【未完成事项】",
+    # 领域失败后的策略切换 playbook
+    "【策略切换触发】",
 )
 
 _EPHEMERAL_MESSAGE_KEYS = (
@@ -689,26 +695,77 @@ def _compact_boundary_message_index(
     return idx
 
 
+def _compact_identity_matches(message: Any, identity: Any) -> bool:
+    try:
+        return _message_tail_identity(message) == tuple(identity)
+    except TypeError:
+        return False
+
+
+def _find_message_index_by_identity(
+    full_messages: List[Dict[str, Any]],
+    identity: Any,
+) -> Optional[int]:
+    """Most recent persisted message matching a compact boundary identity."""
+    if not identity:
+        return None
+    for i in range(len(full_messages) - 1, -1, -1):
+        if _compact_identity_matches(full_messages[i], identity):
+            return i
+    return None
+
+
 def persist_compact_summary(
     full_messages: List[Dict[str, Any]],
     compact_result: Optional[Dict[str, Any]],
 ) -> bool:
-    """Write compact summary onto the correct message in persisted history."""
+    """Write compact summary onto the correct message in persisted history.
+
+    位置号（``boundary_source_idx``）在投影被压缩/裁剪后会失效并指向别的消息，
+    因此优先按消息身份（role/content/tool ids）回找；位置号仅在旧调用方
+    （结果里没有 ``boundary_identity``）时作为兜底。
+    """
     if not compact_result or not full_messages:
         return False
     summary = compact_result.get("compact_summary")
     if not isinstance(summary, str) or not summary.strip():
         return False
+    summary = summary.strip()
+
+    identity = compact_result.get("boundary_identity")
     raw_idx = compact_result.get("boundary_source_idx", compact_result.get("boundary_idx"))
     try:
-        idx = int(raw_idx)
+        idx: Optional[int] = int(raw_idx)
     except (TypeError, ValueError):
-        return False
-    if 0 <= idx < len(full_messages):
-        idx = _compact_boundary_message_index(full_messages, idx)
-        full_messages[idx]["_compact_summary"] = summary.strip()
-        return True
-    return False
+        idx = None
+
+    target: Optional[int] = None
+    if identity is not None:
+        if (
+            idx is not None
+            and 0 <= idx < len(full_messages)
+            and _compact_identity_matches(full_messages[idx], identity)
+        ):
+            target = idx
+        else:
+            target = _find_message_index_by_identity(full_messages, identity)
+        if target is None:
+            # 边界消息可能尚未落盘（循环内新消息）→ 退而锚定更早的旧消息
+            for alt in compact_result.get("boundary_fallback_identities") or []:
+                target = _find_message_index_by_identity(full_messages, alt)
+                if target is not None:
+                    break
+        if target is None:
+            # 身份对不上时宁可不写，也不写到错的消息上
+            return False
+    else:
+        if idx is None or not (0 <= idx < len(full_messages)):
+            return False
+        target = idx
+
+    target = _compact_boundary_message_index(full_messages, target)
+    full_messages[target]["_compact_summary"] = summary
+    return True
 
 
 def build_api_projection_messages(
@@ -1571,10 +1628,10 @@ def _compact_pinned_user_text(old: List[Dict[str, Any]], *, max_chars: int = 160
     for m in reversed(old):
         if not isinstance(m, dict) or m.get("role") != "user":
             continue
+        if _is_auto_continue_nudge_message(m):
+            continue
         text = str(m.get("content") or "").strip()
         if not text:
-            continue
-        if "请继续完成未完成事项" in text or text.startswith("Continue") and "nudge" in text:
             continue
         if len(text) > max_chars:
             text = text[:max_chars] + f"\n…(用户指令已截断，原文共 {len(text)} 字符)"
@@ -1891,13 +1948,18 @@ def maybe_compact_context_messages(
 
     boundary_message = old[-1]
     boundary_source_idx = boundary_message.get("_source_idx")
-    if boundary_source_idx is None:
-        boundary_source_idx = body_start + cut - 1
-    else:
+    if boundary_source_idx is not None:
         try:
             boundary_source_idx = int(boundary_source_idx)
         except (TypeError, ValueError):
-            boundary_source_idx = body_start + cut - 1
+            boundary_source_idx = None
+    # 无法映射回持久化列表时就留空（绝不拿投影下标充当持久化下标——
+    # 压缩后的投影比持久化列表短，写回会落到别的消息上）。
+    # 落盘方按身份回找边界消息；再不行锚定 old 里更早的已落盘消息。
+    boundary_identity = _message_tail_identity(boundary_message)
+    boundary_fallback_identities = [
+        _message_tail_identity(m) for m in old[-3:-1] if isinstance(m, dict)
+    ]
 
     # 写入 _compact_summary 到边界消息（old 中最后一条，投影副本）
     boundary_message["_compact_summary"] = combined
@@ -1947,6 +2009,8 @@ def maybe_compact_context_messages(
     return {
         "boundary_idx": body_start + cut - 1,
         "boundary_source_idx": boundary_source_idx,
+        "boundary_identity": boundary_identity,
+        "boundary_fallback_identities": boundary_fallback_identities,
         "compact_summary": combined,
         "dropped_count": len(old),
         "effective_keep_user_rounds": int(effective_keep),
