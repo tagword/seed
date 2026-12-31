@@ -1,17 +1,16 @@
 """Integration tests for team capability Phase 1.
 
-Tests AgentRegistry + team tools (call_agent, dispatch) 
+Tests AgentRegistry + team tools (call_agent, dispatch)
 in same-process mode, verifying the wiring and data flow.
 """
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+from typing import Any
 
 import pytest
 
 from seed.core.agent_registry import AgentHandle, AgentRegistry
-
 
 # ── Fixtures ──
 
@@ -23,7 +22,7 @@ class _MockAgent:
         self.agent_id = agent_id
         self._prefix = response_prefix
 
-    def run_task(self, task: str) -> Dict[str, Any]:
+    def run_task(self, task: str) -> dict[str, Any]:
         return {"content": f"{self._prefix}: {task}", "success": True}
 
 
@@ -104,7 +103,7 @@ class TestAgentHandle:
         class _FailingAgent:
             agent_id = "failing"
 
-            def run_task(self, task: str) -> Dict[str, Any]:
+            def run_task(self, task: str) -> dict[str, Any]:
                 return {"content": "", "error": "something went wrong"}
 
         handle = AgentHandle(agent=_FailingAgent())
@@ -116,7 +115,7 @@ class TestAgentHandle:
         class _CrashAgent:
             agent_id = "crash"
 
-            def run_task(self, task: str) -> Dict[str, Any]:
+            def run_task(self, task: str) -> dict[str, Any]:
                 raise RuntimeError("kaboom")
 
         handle = AgentHandle(agent=_CrashAgent())

@@ -8,35 +8,32 @@
 """
 from __future__ import annotations
 
-
 import contextlib
 import json
 import os
 import re
 import shutil
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from seed.core import env_access as _ea
 from seed.core.models import Session
 from seed.core.paths import agent_home, agent_id_default, agent_project_data_subdir
 from seed.core.proj_reg import (
     UNASSIGNED_PROJECT_ID,
-    get_session_meta,
     list_project_session_ids,
     list_project_sessions_meta,
     list_projects,
     list_unassigned_session_ids,
     register_session,
     unregister_session,
-    update_session_meta,
 )
 from seed.core.sess_store import SessionStore
 
 _SAFE_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 
 
-def agent_sessions_dir(agent_id: Optional[str] = None) -> Path:
+def agent_sessions_dir(agent_id: str | None = None) -> Path:
     """
     Agent chat session storage root (non-project sessions).
 
@@ -53,24 +50,24 @@ def agent_sessions_dir(agent_id: Optional[str] = None) -> Path:
     return d
 
 
-def _legacy_llm_sessions_subdir(agent_id: Optional[str] = None) -> Path:
+def _legacy_llm_sessions_subdir(agent_id: str | None = None) -> Path:
     """Pre-migration layout: ``agents/<id>/sessions/llm_sessions`` (read + list fallback)."""
     aid = (agent_id or "").strip() or agent_id_default()
     return (agent_home(aid) / "sessions" / "llm_sessions").resolve()
 
 
-def _default_session_search_dirs(agent_id: Optional[str] = None) -> List[Path]:
+def _default_session_search_dirs(agent_id: str | None = None) -> list[Path]:
     """Directories to scan for non-project session JSON (new first, then legacy)."""
     aid = (agent_id or "").strip() or agent_id_default()
     primary = agent_sessions_dir(aid)
     legacy = _legacy_llm_sessions_subdir(aid)
-    out: List[Path] = [primary]
+    out: list[Path] = [primary]
     if legacy != primary and legacy.is_dir():
         out.append(legacy)
     return out
 
 
-def _remove_legacy_session_copy(handle: str, agent_id: Optional[str] = None) -> None:
+def _remove_legacy_session_copy(handle: str, agent_id: str | None = None) -> None:
     """After persist to the new layout, drop duplicate JSON under ``sessions/llm_sessions/``."""
     slug = _safe_session_filename(handle)
     legacy = _legacy_llm_sessions_subdir(agent_id) / f"{slug}.json"
@@ -115,11 +112,11 @@ def _merge_tree_into_primary(src: Path, dest: Path, *, dry_run: bool) -> int:
 
 
 def migrate_legacy_agent_sessions(
-    agent_id: Optional[str] = None,
+    agent_id: str | None = None,
     *,
     dry_run: bool = False,
     remove_jsonl_ledger: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Move ``agents/<id>/sessions/llm_sessions/`` → flat ``agents/<id>/sessions/``.
 
@@ -130,7 +127,7 @@ def migrate_legacy_agent_sessions(
     aid = (agent_id or "").strip() or agent_id_default()
     primary = agent_sessions_dir(aid)
     legacy = _legacy_llm_sessions_subdir(aid)
-    stats: Dict[str, Any] = {
+    stats: dict[str, Any] = {
         "agent_id": aid,
         "dry_run": dry_run,
         "legacy_dir": str(legacy),
@@ -182,7 +179,7 @@ def migrate_legacy_agent_sessions(
     return stats
 
 
-def _project_sessions_dir(project_id: str, agent_id: Optional[str] = None) -> Path:
+def _project_sessions_dir(project_id: str, agent_id: str | None = None) -> Path:
     """项目关联会话的存储目录。"""
     aid = (agent_id or "").strip() or agent_id_default()
     return agent_project_data_subdir(aid, project_id, "sessions")
@@ -193,16 +190,16 @@ def _safe_session_filename(session_id: str) -> str:
     return s[:128]
 
 
-def _session_store(agent_id: Optional[str] = None) -> SessionStore:
+def _session_store(agent_id: str | None = None) -> SessionStore:
     return SessionStore(str(agent_sessions_dir(agent_id)))
 
 
-def _project_session_store(project_id: str, agent_id: Optional[str] = None) -> SessionStore:
+def _project_session_store(project_id: str, agent_id: str | None = None) -> SessionStore:
     """创建指向项目会话目录的 SessionStore。"""
     return SessionStore(str(_project_sessions_dir(project_id, agent_id)))
 
 
-def _resolve_session_store(session: Session, agent_id: Optional[str] = None) -> SessionStore:
+def _resolve_session_store(session: Session, agent_id: str | None = None) -> SessionStore:
     """根据 session 的 metadata.project_id 解析正确的 SessionStore。"""
     pid = ""
     if isinstance(session.metadata, dict):
@@ -212,7 +209,7 @@ def _resolve_session_store(session: Session, agent_id: Optional[str] = None) -> 
     return _session_store(agent_id)
 
 
-def _session_from_stored_json(data: Dict[str, Any], slug: str, handle: str) -> Session:
+def _session_from_stored_json(data: dict[str, Any], slug: str, handle: str) -> Session:
     """Build ``models_pkg.Session`` from on-disk JSON (no ``SessionStore._dict_to_session``).
 
     Web UI session history only needs ``messages``; ``turns`` are omitted to avoid brittle deserialization.
@@ -243,7 +240,7 @@ def _session_from_stored_json(data: Dict[str, Any], slug: str, handle: str) -> S
     )
 
 
-def _scrub_history_for_model(msgs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _scrub_history_for_model(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Strip <think>/chain-of-thought markup from assistant content before it is
     replayed to the model.
 
@@ -256,7 +253,7 @@ def _scrub_history_for_model(msgs: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         from seed.core.agent_runtime import strip_inline_tool_markup_from_assistant_text as _strip
     except Exception:  # pragma: no cover - defensive; runtime always has this
         return msgs
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for m in msgs:
         if not isinstance(m, dict):
             out.append(m)
@@ -273,7 +270,7 @@ def _scrub_history_for_model(msgs: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     return out
 
 
-def _try_load_from_store(store: SessionStore, handle: str) -> Optional[Session]:
+def _try_load_from_store(store: SessionStore, handle: str) -> Session | None:
     """尝试从指定的 SessionStore 加载会话。"""
     slug = _safe_session_filename(handle)
     path = store.base_path / f"{slug}.json"
@@ -296,9 +293,9 @@ def _try_load_from_store(store: SessionStore, handle: str) -> Optional[Session]:
 
 def load_chat_session_from_disk(
     handle: str,
-    agent_id: Optional[str] = None,
-    project_id: Optional[str] = None,
-) -> Optional[Session]:
+    agent_id: str | None = None,
+    project_id: str | None = None,
+) -> Session | None:
     """
     Load Session JSON from disk.
 
@@ -350,11 +347,11 @@ def _scan_session_dir(
     limit: int,
     filter_by_project: bool,
     filter_project_id: str,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """扫描单个目录的会话 JSON，返回元信息列表。"""
     if not d.is_dir():
         return []
-    rows: List[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     for path in sorted(d.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         if len(rows) >= limit:
             break
@@ -400,9 +397,9 @@ def _scan_session_dir(
     return rows
 
 
-def _merge_session_meta_rows(rows: List[Dict[str, Any]], *, limit: int) -> List[Dict[str, Any]]:
+def _merge_session_meta_rows(rows: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
     """Dedupe by session_id; keep row with newer updated_at."""
-    by_sid: Dict[str, Dict[str, Any]] = {}
+    by_sid: dict[str, dict[str, Any]] = {}
     for row in rows:
         sid = str(row.get("session_id") or "").strip()
         if not sid:
@@ -421,8 +418,8 @@ def _scan_default_agent_session_dirs(
     limit: int,
     filter_by_project: bool,
     filter_project_id: str,
-) -> List[Dict[str, Any]]:
-    rows: List[Dict[str, Any]] = []
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
     for d in _default_session_search_dirs(agent_id):
         if len(rows) >= limit:
             break
@@ -441,7 +438,7 @@ def _session_file_path_from_registry(
     session_id: str,
     agent_id: str,
     project_id: str = "",
-) -> Optional[Path]:
+) -> Path | None:
     """根据 registry 中的会话注册信息，返回会话文件路径。
 
     优先从 registry 定位，回退到目录扫描。
@@ -475,7 +472,7 @@ def _session_file_path_from_registry(
 
 def _load_session_json(
     path: Path,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """安全加载会话 JSON 文件。"""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -485,8 +482,8 @@ def _load_session_json(
 
 def _session_meta_from_json(
     path: Path,
-    data: Optional[Dict[str, Any]] = None,
-) -> Optional[Dict[str, Any]]:
+    data: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
     """从 JSON 数据提取会话元信息行。"""
     if data is None:
         data = _load_session_json(path)
@@ -523,10 +520,10 @@ def _session_meta_from_json(
 def list_stored_sessions_meta(
     *,
     limit: int = 100,
-    agent_id: Optional[str] = None,
+    agent_id: str | None = None,
     filter_by_project: bool = False,
     filter_project_id: str = "",
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """
     Recent chat sessions from disk (for Web UI / tooling).
 
@@ -552,7 +549,7 @@ def list_stored_sessions_meta(
         return _list_sessions_for_project_from_cache(aid, UNASSIGNED_PROJECT_ID, lim)
 
     # 全部会话：所有项目（含虚拟项目）
-    rows: List[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     seen_sids: set[str] = set()
 
     for proj in list_projects(aid):
@@ -574,9 +571,9 @@ def list_stored_sessions_meta(
 
 def _meta_row_from_cache(
     session_id: str,
-    cached_meta: Dict[str, Any],
+    cached_meta: dict[str, Any],
     project_id: str,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """从 registry 缓存构建会话元信息行。缓存缺失时回退加载 JSON。"""
     if cached_meta and cached_meta.get("display_title"):
         return {
@@ -614,11 +611,11 @@ def _meta_row_from_cache(
 
 def _list_sessions_for_project_from_cache(
     agent_id: str, project_id: str, limit: int,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """从 registry 缓存列出项目下的会话（无需加载 JSON 文件）。"""
     aid = (agent_id or "").strip() or agent_id_default()
     pid = (project_id or "").strip()
-    rows: List[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     for sid, cached_meta in list_project_sessions_meta(aid, pid).items():
         if len(rows) >= limit:
             break
@@ -631,15 +628,15 @@ def _list_sessions_for_project_from_cache(
 
 def _list_unassigned_sessions(
     agent_id: str, limit: int,
-    exclude_sids: Optional[set[str]] = None,
-) -> List[Dict[str, Any]]:
+    exclude_sids: set[str] | None = None,
+) -> list[dict[str, Any]]:
     """列出未注册到任何项目的会话（回退扫描目录）。"""
     aid = (agent_id or "").strip() or agent_id_default()
     assigned = list_unassigned_session_ids(aid)
     exclude = set(exclude_sids or [])
     exclude.update(assigned)
 
-    rows: List[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     for d in _default_session_search_dirs(aid):
         if len(rows) >= limit:
             break
@@ -662,7 +659,7 @@ def _list_unassigned_sessions(
 
 def _load_session_meta_by_id(
     session_id: str, agent_id: str, project_id: str = "",
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """按 session_id 和 project_id 加载会话元信息。"""
     path = _session_file_path_from_registry(session_id, agent_id, project_id)
     if path is not None:
@@ -683,9 +680,9 @@ def _load_session_meta_by_id(
 
 
 def list_stored_session_ids(
-    agent_id: Optional[str] = None,
-    project_id: Optional[str] = None,
-) -> List[str]:
+    agent_id: str | None = None,
+    project_id: str | None = None,
+) -> list[str]:
     """列出会话 ID。
 
     如果指定 project_id，则从 registry 读取该项目的会话列表。
@@ -699,7 +696,7 @@ def list_stored_session_ids(
 
     # 全部会话：从 registry 收集 + 扫描未注册的
     seen: set[str] = set()
-    result: List[str] = []
+    result: list[str] = []
 
     for proj in list_projects(aid):
         for sid in list_project_session_ids(aid, proj["id"]):
@@ -733,11 +730,11 @@ def list_stored_session_ids(
     return result
 
 
-def _strip_non_leading_system(msgs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _strip_non_leading_system(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Drop system roles after index 0 — strict chat servers allow only one leading system."""
     if not msgs:
         return msgs
-    out: List[Dict[str, Any]] = [msgs[0]]
+    out: list[dict[str, Any]] = [msgs[0]]
     for m in msgs[1:]:
         if isinstance(m, dict) and m.get("role") == "system":
             continue
@@ -746,9 +743,9 @@ def _strip_non_leading_system(msgs: List[Dict[str, Any]]) -> List[Dict[str, Any]
 
 
 def merge_fresh_system(
-    loaded: List[Dict[str, Any]],
+    loaded: list[dict[str, Any]],
     fresh_system: str,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Use latest config/system text while restoring message tail."""
     if not loaded:
         return [{"role": "system", "content": fresh_system}]
@@ -760,8 +757,8 @@ def merge_fresh_system(
 
 def load_or_create_chat_session(
     handle: str,
-    agent_id: Optional[str] = None,
-    project_id: Optional[str] = None,
+    agent_id: str | None = None,
+    project_id: str | None = None,
 ) -> Session:
     found = load_chat_session_from_disk(handle, agent_id, project_id)
     if found is not None:
@@ -784,7 +781,7 @@ def load_or_create_chat_session(
     return sess
 
 
-def read_stored_session_project_id(handle: str, agent_id: Optional[str] = None) -> str:
+def read_stored_session_project_id(handle: str, agent_id: str | None = None) -> str:
     s = load_chat_session_from_disk(handle, agent_id)
     if s is None:
         return ""
@@ -792,10 +789,9 @@ def read_stored_session_project_id(handle: str, agent_id: Optional[str] = None) 
     return str(md.get("project_id") or "").strip()
 
 
-def _extract_session_meta(session: Session) -> Dict[str, Any]:
+def _extract_session_meta(session: Session) -> dict[str, Any]:
     """从 Session 对象提取用于 registry 缓存的元信息。"""
-    handle = str(session.name or session.id or "").strip()
-    meta: Dict[str, Any] = {
+    meta: dict[str, Any] = {
         "updated_at": str(session.updated_at or ""),
         "message_count": _count_user_messages(session.messages),
     }
@@ -829,7 +825,7 @@ def _extract_session_meta(session: Session) -> Dict[str, Any]:
     return meta
 
 
-def persist_chat_session(session: Session, agent_id: Optional[str] = None) -> Path:
+def persist_chat_session(session: Session, agent_id: str | None = None) -> Path:
     """持久化会话。
 
     根据 session.metadata.project_id 自动路由到：
@@ -873,9 +869,7 @@ def _is_system_session(session: Session) -> bool:
     source = str(md.get("source") or "").strip().lower()
     if channel in ("cron", "webhook"):
         return True
-    if source.startswith("cron:") or source.startswith("webhook:"):
-        return True
-    return False
+    return bool(source.startswith("cron:") or source.startswith("webhook:"))
 
 
 def _session_json_path(handle: str) -> Path:
@@ -885,9 +879,9 @@ def _session_json_path(handle: str) -> Path:
 
 def _find_session_file(
     handle: str,
-    agent_id: Optional[str] = None,
-    project_id: Optional[str] = None,
-) -> Optional[Path]:
+    agent_id: str | None = None,
+    project_id: str | None = None,
+) -> Path | None:
     """查找会话文件路径，优先项目目录。"""
     slug = _safe_session_filename(handle)
     aid = (agent_id or "").strip() or agent_id_default()
@@ -908,8 +902,8 @@ def _find_session_file(
 
 def delete_stored_session(
     handle: str,
-    agent_id: Optional[str] = None,
-    project_id: Optional[str] = None,
+    agent_id: str | None = None,
+    project_id: str | None = None,
 ) -> bool:
     """Remove persisted chat session JSON for this session id.
 
@@ -998,8 +992,8 @@ def delete_stored_session(
 
 def archive_stored_llm_session(
     handle: str,
-    agent_id: Optional[str] = None,
-    project_id: Optional[str] = None,
+    agent_id: str | None = None,
+    project_id: str | None = None,
 ) -> bool:
     """Move session JSON to ``archived/`` under its storage directory."""
     path = _find_session_file(handle, agent_id, project_id)
@@ -1020,8 +1014,8 @@ def archive_stored_llm_session(
 def rename_stored_llm_session(
     handle: str,
     new_title: str,
-    agent_id: Optional[str] = None,
-    project_id: Optional[str] = None,
+    agent_id: str | None = None,
+    project_id: str | None = None,
 ) -> bool:
     """Update display_title in session metadata and persist."""
     sess = load_chat_session_from_disk(handle, agent_id, project_id)
@@ -1040,9 +1034,9 @@ def rename_stored_llm_session(
 
 def save_session_messages(
     session_id: str,
-    messages: List[Dict[str, Any]],
-    agent_id: Optional[str] = None,
-    project_id: Optional[str] = None,
+    messages: list[dict[str, Any]],
+    agent_id: str | None = None,
+    project_id: str | None = None,
 ) -> Path:
     """Upsert Session.messages and persist."""
     sess = load_chat_session_from_disk(session_id, agent_id, project_id)
@@ -1058,9 +1052,9 @@ def save_session_messages(
 
 def load_session_messages(
     session_id: str,
-    agent_id: Optional[str] = None,
-    project_id: Optional[str] = None,
-) -> Optional[List[Dict[str, Any]]]:
+    agent_id: str | None = None,
+    project_id: str | None = None,
+) -> list[dict[str, Any]] | None:
     sess = load_chat_session_from_disk(session_id, agent_id, project_id)
     if sess is None:
         return None
@@ -1077,12 +1071,10 @@ def _looks_like_cot_title(s: str) -> bool:
         return True
     if re.match(r"^\d+\.\s*\*+", t):
         return True
-    if t.startswith("**") and "analyze" in low[:80]:
-        return True
-    return False
+    return bool(t.startswith("**") and "analyze" in low[:80])
 
 
-def _session_display_title(preview: str, metadata: Dict[str, Any]) -> str:
+def _session_display_title(preview: str, metadata: dict[str, Any]) -> str:
     dt = metadata.get("display_title")
     if isinstance(dt, str) and dt.strip():
         cand = dt.strip()[:80]
@@ -1094,7 +1086,7 @@ def _session_display_title(preview: str, metadata: Dict[str, Any]) -> str:
     return "未命名对话"
 
 
-def _infer_channel(session_id: str, metadata: Dict[str, Any], config: Dict[str, Any]) -> str:
+def _infer_channel(session_id: str, metadata: dict[str, Any], config: dict[str, Any]) -> str:
     ch = metadata.get("channel")
     if isinstance(ch, str) and ch.strip():
         return ch.strip()[:48]

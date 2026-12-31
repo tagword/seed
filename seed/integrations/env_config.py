@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Optional
 
 from seed.core.config_plane import project_root
 
@@ -17,7 +16,7 @@ LEGACY_ENV_FILENAME_SEED = "seed.env"
 LEGACY_ENV_FILENAME = "codeagent.env"
 
 
-def _parse_line(line: str) -> Optional[tuple[str, str]]:
+def _parse_line(line: str) -> tuple[str, str] | None:
     line = line.strip()
     if not line or line.startswith("#"):
         return None
@@ -49,7 +48,7 @@ def _load_env_file(path: Path) -> None:
             os.environ[k] = v
 
 
-def apply_seed_env_from_config(base: Optional[Path] = None) -> None:
+def apply_seed_env_from_config(base: Path | None = None) -> None:
     """
     Load KEY=VALUE lines from ``config/env`` (new name), falling back to
     ``config/seed.env`` (legacy), then ``config/codeagent.env`` (older legacy).
@@ -72,6 +71,6 @@ def apply_seed_env_from_config(base: Optional[Path] = None) -> None:
         _load_env_file(leg)
 
 
-def apply_codeagent_env_from_config(base: Optional[Path] = None) -> None:
+def apply_codeagent_env_from_config(base: Path | None = None) -> None:
     """Deprecated alias for :func:`apply_seed_env_from_config`."""
     apply_seed_env_from_config(base)

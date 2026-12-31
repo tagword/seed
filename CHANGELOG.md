@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.36 (2026-12-31)
+
+- **chore(lint)：ruff 基线 1635 → 0（无行为变更）**
+  - `Optional[X]` → `X | None`（带 `from __future__ import annotations` 的文件）、未用导入清理、import 排序
+  - `try/except/pass` → `contextlib.suppress`、嵌套 if 合并、未用变量清理、文件改 `with` 上下文
+  - `llm_exec` 的 camelCase 公共构造参数（`baseURL`/`maxOutputTokens`/`topP`/`topK`）保留并加 `# noqa: N803`（调用方按关键字传参）
+
 ## 1.0.35 (2026-12-31)
 
 - **fix(compact)：摘要写错消息 — 压缩锚点改用消息身份**

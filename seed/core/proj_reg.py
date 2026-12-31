@@ -1,13 +1,14 @@
 """Project registry per agent (SQLite). Kernel-local — no CodeAgent imports."""
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from seed.core.paths import agent_projects_registry_dir
 
@@ -17,7 +18,7 @@ UNASSIGNED_PROJECT_NAME = "未分类"
 
 # ── SQLite 连接管理 ──────────────────────────────────────────────
 
-_connections: Dict[str, sqlite3.Connection] = {}
+_connections: dict[str, sqlite3.Connection] = {}
 _conn_lock = threading.Lock()
 
 _SCHEMA_SQL = """
@@ -78,10 +79,8 @@ def _get_conn(agent_id: str) -> sqlite3.Connection:
             conn.row_factory = sqlite3.Row
             conn.executescript(_SCHEMA_SQL)
             # 增量迁移：现有 DB 添加 archived 列
-            try:
+            with contextlib.suppress(sqlite3.OperationalError):  # 列已存在
                 conn.execute("ALTER TABLE session_meta ADD COLUMN archived INTEGER DEFAULT 0")
-            except sqlite3.OperationalError:
-                pass  # 列已存在
             # 确保虚拟项目 __unassigned__ 存在（承载无项目会话）。
             # 历史实现仅在 JSON→SQLite 迁移时插入该行，导致全新环境
             # 永远没有"未分类"容器、随手聊无法注册。这里对所有环境兜底。
@@ -151,7 +150,7 @@ def _migrate_from_json_if_needed(agent_id: str) -> None:
     js.replace(bak)
 
 
-def _load_json(agent_id: str) -> Dict[str, Any]:
+def _load_json(agent_id: str) -> dict[str, Any]:
     """仅用于迁移的 JSON 加载。"""
     path = _json_path(agent_id)
     if not path.is_file():
@@ -168,7 +167,7 @@ def _load_json(agent_id: str) -> Dict[str, Any]:
     return {"version": int(raw.get("version") or 1), "projects": items}
 
 
-def _write_all(conn: sqlite3.Connection, data: Dict[str, Any]) -> None:
+def _write_all(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
     """将迁移后的全量数据写入 SQLite（迁移专用）。"""
     for proj in data.get("projects", []):
         if not isinstance(proj, dict):
@@ -212,7 +211,7 @@ def _utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _migrate(data: Dict[str, Any]) -> Dict[str, Any]:
+def _migrate(data: dict[str, Any]) -> dict[str, Any]:
     """逐版本迁移到最新格式（仅用于 JSON→SQLite 迁移路径）。"""
     ver = int(data.get("version") or 1)
     if ver < 2:
@@ -227,7 +226,7 @@ def _migrate(data: Dict[str, Any]) -> Dict[str, Any]:
                 continue
             raw = r.get("sessions")
             if isinstance(raw, list):
-                new_map: Dict[str, Dict[str, Any]] = {}
+                new_map: dict[str, dict[str, Any]] = {}
                 for s in raw:
                     if isinstance(s, str) and s.strip():
                         new_map[s.strip()] = {}
@@ -261,7 +260,7 @@ def _migrate(data: Dict[str, Any]) -> Dict[str, Any]:
 # ── 项目 CRUD ────────────────────────────────────────────────────
 
 
-def list_projects(agent_id: str, *, include_virtual: bool = True) -> List[Dict[str, Any]]:
+def list_projects(agent_id: str, *, include_virtual: bool = True) -> list[dict[str, Any]]:
     """返回 agent 的所有项目列表。"""
     conn = _get_conn(agent_id)
     if include_virtual:
@@ -274,7 +273,7 @@ def list_projects(agent_id: str, *, include_virtual: bool = True) -> List[Dict[s
     return [dict(r) for r in cur.fetchall()]
 
 
-def get_project(agent_id: str, project_id: str) -> Optional[Dict[str, Any]]:
+def get_project(agent_id: str, project_id: str) -> dict[str, Any] | None:
     pid = (project_id or "").strip()
     if not pid:
         return None
@@ -284,7 +283,7 @@ def get_project(agent_id: str, project_id: str) -> Optional[Dict[str, Any]]:
     return dict(r) if r else None
 
 
-def create_project(agent_id: str, name: str, path: str = "") -> Dict[str, Any]:
+def create_project(agent_id: str, name: str, path: str = "") -> dict[str, Any]:
     n = (name or "").strip()
     if not n:
         raise ValueError("project name required")
@@ -351,7 +350,7 @@ def register_session(
     agent_id: str,
     project_id: str,
     session_id: str,
-    meta: Optional[Dict[str, Any]] = None,
+    meta: dict[str, Any] | None = None,
 ) -> bool:
     """将会话注册到项目，同时缓存元信息（幂等）。
 
@@ -409,7 +408,7 @@ def update_session_meta(
     agent_id: str,
     project_id: str,
     session_id: str,
-    meta: Dict[str, Any],
+    meta: dict[str, Any],
 ) -> bool:
     """更新 registry 中会话的缓存元信息（会话必须已注册）。"""
     pid = (project_id or "").strip()
@@ -428,7 +427,7 @@ def update_session_meta(
         return False
 
     # 构造 SET 子句（只更新 meta 中提供的字段）
-    field_map: Dict[str, Any] = {}
+    field_map: dict[str, Any] = {}
     for key in ("display_title", "updated_at", "message_count", "preview", "channel"):
         if key in meta:
             field_map[key] = meta[key]
@@ -518,7 +517,7 @@ def unarchive_session(agent_id: str, project_id: str, session_id: str) -> bool:
 # ── 查询 ─────────────────────────────────────────────────────────
 
 
-def list_project_session_ids(agent_id: str, project_id: str) -> List[str]:
+def list_project_session_ids(agent_id: str, project_id: str) -> list[str]:
     """返回项目下注册的所有会话 ID。"""
     conn = _get_conn(agent_id)
     cur = conn.execute(
@@ -530,7 +529,7 @@ def list_project_session_ids(agent_id: str, project_id: str) -> List[str]:
 
 def list_project_sessions_meta(
     agent_id: str, project_id: str,
-) -> Dict[str, Dict[str, Any]]:
+) -> dict[str, dict[str, Any]]:
     """返回项目下所有会话的缓存元信息 dict[session_id, meta]。"""
     conn = _get_conn(agent_id)
     cur = conn.execute(
@@ -538,24 +537,22 @@ def list_project_sessions_meta(
            FROM session_meta WHERE project_id = ? ORDER BY updated_at DESC""",
         (project_id,),
     )
-    out: Dict[str, Dict[str, Any]] = {}
+    out: dict[str, dict[str, Any]] = {}
     for r in cur.fetchall():
         row = dict(r)
         row["archived"] = bool(row.get("archived"))
         # 反序列化 context_usage
         raw_cu = row.pop("context_usage", None)
         if isinstance(raw_cu, str) and raw_cu.strip():
-            try:
+            with contextlib.suppress(json.JSONDecodeError, TypeError):
                 row["context_usage"] = json.loads(raw_cu)
-            except (json.JSONDecodeError, TypeError):
-                pass
         out[str(r["session_id"])] = row
     return out
 
 
 def get_session_meta(
     agent_id: str, project_id: str, session_id: str,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """获取 registry 中缓存的单个会话元信息。"""
     conn = _get_conn(agent_id)
     cur = conn.execute(
@@ -570,14 +567,12 @@ def get_session_meta(
     # 反序列化 context_usage
     raw_cu = row.pop("context_usage", None)
     if isinstance(raw_cu, str) and raw_cu.strip():
-        try:
+        with contextlib.suppress(json.JSONDecodeError, TypeError):
             row["context_usage"] = json.loads(raw_cu)
-        except (json.JSONDecodeError, TypeError):
-            pass
     return row
 
 
-def list_unassigned_session_ids(agent_id: str) -> List[str]:
+def list_unassigned_session_ids(agent_id: str) -> list[str]:
     """返回虚拟项目（未分类）下的会话 ID。"""
     return list_project_session_ids(agent_id, UNASSIGNED_PROJECT_ID)
 
@@ -625,13 +620,13 @@ def ensure_project_path(agent_id: str, project_id: str) -> str:
     return default
 
 
-def list_project_plan_files(agent_id: str, project_id: str) -> List[str]:
+def list_project_plan_files(agent_id: str, project_id: str) -> list[str]:
     from seed.core.paths import agent_project_data_subdir
 
     plans = agent_project_data_subdir(agent_id, project_id, "plans")
     if not plans.is_dir():
         return []
-    out: List[str] = []
+    out: list[str] = []
     for p in sorted(plans.glob("*.md")):
         if p.is_file():
             out.append(p.name)

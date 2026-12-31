@@ -5,7 +5,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from seed.core import agent_runtime
 from seed.core.agent_runtime import (
     _compact_tier_and_budget,
     _split_compact_units,

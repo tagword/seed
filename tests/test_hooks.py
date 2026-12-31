@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
 from seed.integrations.hooks import dispatch_hooks
 from seed.integrations.hooks_config import save_hooks_config

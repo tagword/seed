@@ -17,10 +17,9 @@ The memory directory layout under a project or agent root:
 from __future__ import annotations
 
 import logging
-import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +44,7 @@ class MemorySystem:
         "novice", "learning", "skilled", "competent", "proficient", "expert", "master"
     ]
 
-    def __init__(self, base_path: Optional[Union[str, Path]] = None, auto_load: bool = False):
+    def __init__(self, base_path: str | Path | None = None, auto_load: bool = False):
         """
         Initialize the memory system.
 
@@ -81,10 +80,10 @@ class MemorySystem:
         self._ensure_directories()
 
         # In-memory caches
-        self.identity_cache: Optional[Dict[str, str]] = None
-        self.soul_cache: Optional[Dict[str, str]] = None
-        self.capabilities: Dict[str, Dict[str, Any]] = {}
-        self._experiences: List[Dict[str, Any]] = []
+        self.identity_cache: dict[str, str] | None = None
+        self.soul_cache: dict[str, str] | None = None
+        self.capabilities: dict[str, dict[str, Any]] = {}
+        self._experiences: list[dict[str, Any]] = []
 
         if auto_load:
             try:
@@ -110,7 +109,7 @@ class MemorySystem:
     # Identity management (config/identity.md)
     # ------------------------------------------------------------------
 
-    def load_identity(self) -> Dict[str, str]:
+    def load_identity(self) -> dict[str, str]:
         """Load agent identity from config/identity.md."""
         identity_file = self.config_path / "identity.md"
         if not identity_file.exists():
@@ -124,7 +123,7 @@ class MemorySystem:
         except OSError as e:
             raise MemorySystemError("load", str(identity_file), str(e))
 
-    def save_identity(self, identity_data: Dict[str, str]) -> None:
+    def save_identity(self, identity_data: dict[str, str]) -> None:
         """Save agent identity to config/identity.md."""
         identity_file = self.config_path / "identity.md"
         try:
@@ -134,7 +133,7 @@ class MemorySystem:
         except OSError as e:
             raise MemorySystemError("save", str(identity_file), str(e))
 
-    def _create_default_identity(self, file_path: Path) -> Dict[str, str]:
+    def _create_default_identity(self, file_path: Path) -> dict[str, str]:
         """Create default identity file if it doesn't exist."""
         default = {
             "Self-Concept": "I am an autonomous AI agent designed to learn, grow, and adapt through experience.",
@@ -152,7 +151,7 @@ class MemorySystem:
     # Soul / values management (config/soul.md)
     # ------------------------------------------------------------------
 
-    def load_soul(self) -> Dict[str, str]:
+    def load_soul(self) -> dict[str, str]:
         """Load agent values and ethics from config/soul.md."""
         soul_file = self.config_path / "soul.md"
         if not soul_file.exists():
@@ -166,7 +165,7 @@ class MemorySystem:
         except OSError as e:
             raise MemorySystemError("load", str(soul_file), str(e))
 
-    def _create_default_soul(self, file_path: Path) -> Dict[str, str]:
+    def _create_default_soul(self, file_path: Path) -> dict[str, str]:
         """Create default soul/values file."""
         default = {
             "Core Values": "- Reliability: Deliver what you promise\n- Growth: Continuously learn and adapt\n- Honesty: Be truthful about capabilities and limitations",
@@ -178,7 +177,7 @@ class MemorySystem:
             raise MemorySystemError("create", str(file_path), str(e))
         return default
 
-    def save_soul(self, soul_data: Dict[str, str]) -> None:
+    def save_soul(self, soul_data: dict[str, str]) -> None:
         """Save agent soul/values to config/soul.md."""
         soul_file = self.config_path / "soul.md"
         try:
@@ -209,14 +208,14 @@ class MemorySystem:
         self._save_capabilities(capabilities)
         self.capabilities = capabilities
 
-    def load_capabilities(self) -> Dict[str, Dict[str, Any]]:
+    def load_capabilities(self) -> dict[str, dict[str, Any]]:
         """Load capabilities from capabilities.md."""
         if not self.capabilities_path.exists():
             return {}
         try:
             content = self.capabilities_path.read_text(encoding="utf-8")
-            caps: Dict[str, Dict[str, Any]] = {}
-            current_cap: Optional[str] = None
+            caps: dict[str, dict[str, Any]] = {}
+            current_cap: str | None = None
             for line in content.splitlines():
                 stripped = line.strip()
                 if stripped.startswith("## "):
@@ -237,9 +236,9 @@ class MemorySystem:
         except OSError as e:
             raise MemorySystemError("load", str(self.capabilities_path), str(e))
 
-    def _save_capabilities(self, caps: Dict[str, Dict[str, Any]]) -> None:
+    def _save_capabilities(self, caps: dict[str, dict[str, Any]]) -> None:
         """Save capabilities to capabilities.md."""
-        lines: List[str] = ["# Agent Capabilities\n"]
+        lines: list[str] = ["# Agent Capabilities\n"]
         for cap, data in sorted(caps.items()):
             lines.append(f"\n## {cap}\n")
             lines.append(f"- Level: {data.get('level', 'novice')}\n")
@@ -257,10 +256,10 @@ class MemorySystem:
         self,
         task_id: str,
         outcome: str,
-        tools_used: Optional[List[str]] = None,
-        session_id: Optional[str] = None,
-        project_id: Optional[str] = None,
-        ttl_seconds: Optional[int] = None,
+        tools_used: list[str] | None = None,
+        session_id: str | None = None,
+        project_id: str | None = None,
+        ttl_seconds: int | None = None,
     ) -> str:
         """
         Log a task experience to memory/experiences/<task_id>.md.
@@ -268,7 +267,7 @@ class MemorySystem:
         """
         exp_dir = self.memory_path / "experiences"
         exp_dir.mkdir(parents=True, exist_ok=True)
-        lines: List[str] = [f"# Experience: {task_id}\n"]
+        lines: list[str] = [f"# Experience: {task_id}\n"]
         if session_id:
             lines.append(f"\n## Session\n{session_id}\n")
         if project_id:
@@ -298,13 +297,13 @@ class MemorySystem:
         except Exception as e:
             logger.warning("Failed to load capabilities: %s", e)
 
-    def get_performance_summary(self) -> Dict[str, Any]:
+    def get_performance_summary(self) -> dict[str, Any]:
         """Aggregate a performance summary from experiences and capabilities."""
         exp_dir = self.memory_path / "experiences"
-        tool_counts: Dict[str, int] = {}
+        tool_counts: dict[str, int] = {}
         successful = 0
         failed = 0
-        tool_success_rates: Dict[str, Any] = {}
+        tool_success_rates: dict[str, Any] = {}
 
         if exp_dir.is_dir():
             for f in sorted(exp_dir.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -362,11 +361,11 @@ class MemorySystem:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _parse_markdown_to_dict(self, content: str) -> Dict[str, str]:
+    def _parse_markdown_to_dict(self, content: str) -> dict[str, str]:
         """Parse markdown sections (## heading) into a dict."""
-        result: Dict[str, str] = {}
-        current_section: Optional[str] = None
-        current_lines: List[str] = []
+        result: dict[str, str] = {}
+        current_section: str | None = None
+        current_lines: list[str] = []
         for line in content.splitlines():
             if line.startswith("## "):
                 if current_section:
@@ -380,9 +379,9 @@ class MemorySystem:
         return result
 
     @staticmethod
-    def _dict_to_markdown(data: Dict[str, str]) -> str:
+    def _dict_to_markdown(data: dict[str, str]) -> str:
         """Convert a dict to markdown sections."""
-        lines: List[str] = []
+        lines: list[str] = []
         for key, value in data.items():
             lines.append(f"## {key}\n")
             lines.append(f"{value}\n")

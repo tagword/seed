@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Literal, Optional
+from typing import Literal
 
+from seed.core import env_access as _ea
 from seed.core.agent_context import (
     clear_active_instruction_bundle,
     clear_active_project_workspace,
@@ -32,12 +34,11 @@ from seed.core.llm_sess import (
     persist_chat_session,
 )
 from seed.core.paths import ensure_agent_dirs
-from seed.core.proj_reg import get_project, resolve_project_path
+from seed.core.proj_reg import resolve_project_path
 from seed.integrations.agent_tools import get_tools_for_agent
 from seed.integrations.hooks import dispatch_hooks
 from seed.integrations.instruction_release import resolve_bootstrap
 from seed.integrations.prompt_task import build_task_system_prompt
-from seed.core import env_access as _ea
 
 logger = logging.getLogger(__name__)
 
@@ -100,10 +101,8 @@ async def run_agent_task(ctx: RunContext) -> TaskResult:
     if ctx.instruction_bundle:
         ctx.locked_bundle = ctx.instruction_bundle
 
-    try:
+    with contextlib.suppress(Exception):
         ensure_agent_dirs(aid)
-    except Exception:
-        pass
 
     chat_sess = load_or_create_chat_session(sid, aid, ctx.project_id or None)
     if not isinstance(chat_sess.metadata, dict):
@@ -141,7 +140,7 @@ async def run_agent_task(ctx: RunContext) -> TaskResult:
     # 把 run_llm_tool_loop 拆成多个小段（SEED_MAX_TOOL_ROUNDS_PER_CHUNK 轮），
     # 每段结束后合并回 full_messages → 压缩 → 重建 projection → 继续下一段。
     # 这样自主开发模式下（长时间无新用户消息），上下文窗口不会无限膨胀。
-    MAX_TOOL_ROUNDS_PER_CHUNK = max(1, int(
+    max_tool_rounds_per_chunk = max(1, int(
         _ea.pick_default("4", *_ea.MAX_TOOL_ROUNDS_PER_CHUNK)
     ))
     total_max = max(1, int(ctx.max_tool_rounds))
@@ -162,7 +161,7 @@ async def run_agent_task(ctx: RunContext) -> TaskResult:
         try:
             while total_rounds_done < total_max:
                 remaining = total_max - total_rounds_done
-                chunk_rounds = min(MAX_TOOL_ROUNDS_PER_CHUNK, remaining)
+                chunk_rounds = min(max_tool_rounds_per_chunk, remaining)
 
                 reply, meta, chunk_tools, _trace, loop_meta = await run_llm_tool_loop(
                     llm,

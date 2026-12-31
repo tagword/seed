@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from seed.core import env_access as _ea
 from seed.core.mem_sys import MemorySystem
@@ -48,7 +48,7 @@ def strip_episodic_block(system_text: str) -> str:
     return _EPISODIC_BLOCK.sub("\n", system_text or "").strip()
 
 
-def _parse_ttl_seconds(text: str) -> Optional[int]:
+def _parse_ttl_seconds(text: str) -> int | None:
     m = _TTL_SECTION_RE.search(text or "")
     if not m:
         return None
@@ -62,7 +62,7 @@ def _parse_ttl_seconds(text: str) -> Optional[int]:
     return v if v > 0 else None
 
 
-def _parse_expires_dt(text: str) -> Optional[datetime]:
+def _parse_expires_dt(text: str) -> datetime | None:
     m = _EXPIRES_SECTION_RE.search(text or "")
     if not m:
         return None
@@ -80,7 +80,7 @@ def _parse_expires_dt(text: str) -> Optional[datetime]:
     return dt
 
 
-def _is_expired(path: Path, text: str, *, now: Optional[datetime] = None) -> bool:
+def _is_expired(path: Path, text: str, *, now: datetime | None = None) -> bool:
     """True if TTL / Expires markers say this experience file is stale."""
     cur = now or datetime.now(timezone.utc)
     exp = _parse_expires_dt(text)
@@ -96,7 +96,7 @@ def _is_expired(path: Path, text: str, *, now: Optional[datetime] = None) -> boo
     return False
 
 
-def experience_file_expired(path: Path, text: str, *, now: Optional[datetime] = None) -> bool:
+def experience_file_expired(path: Path, text: str, *, now: datetime | None = None) -> bool:
     """True if ``## TTL`` / ``## Expires`` in this experience markdown is past (same rules as episodic inject)."""
     return _is_expired(path, text, now=now)
 
@@ -107,7 +107,7 @@ def _td_seconds(seconds: int):
     return timedelta(seconds=seconds)
 
 
-def parsed_experience_project_id(text: str) -> Optional[str]:
+def parsed_experience_project_id(text: str) -> str | None:
     """Return canonical project id from ``## Project`` section, or None if absent."""
     m = re.search(r"(?im)^##\s*Project\s*\n\s*(\S+)", text or "")
     if not m:
@@ -118,10 +118,10 @@ def parsed_experience_project_id(text: str) -> Optional[str]:
 def build_episodic_snippets(
     project_root: Path,
     *,
-    session_id: Optional[str],
+    session_id: str | None,
     max_chars: int,
     session_only: bool,
-    project_id: Optional[str] = None,
+    project_id: str | None = None,
     project_scope: bool = False,
 ) -> str:
     """
@@ -141,7 +141,7 @@ def build_episodic_snippets(
         return ""
 
     files = sorted(exp_dir.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)[:30]
-    parts: List[str] = []
+    parts: list[str] = []
     total = 0
     now = datetime.now(timezone.utc)
     for f in files:
@@ -151,10 +151,8 @@ def build_episodic_snippets(
             continue
         if _is_expired(f, text, now=now):
             continue
-        if session_only and session_id:
-            if "## session" in text.lower():
-                if session_id not in text:
-                    continue
+        if session_only and session_id and "## session" in text.lower() and session_id not in text:
+            continue
         if project_scope:
             exp_proj = parsed_experience_project_id(text)
             want = (project_id or "").strip()
@@ -175,7 +173,7 @@ def build_episodic_snippets(
     return "\n".join(parts).strip()
 
 
-def episodic_memory_base(agent_id: str, project_id: Optional[str] = None) -> Path:
+def episodic_memory_base(agent_id: str, project_id: str | None = None) -> Path:
     """Directory root passed to ``MemorySystem`` (``.../memory`` under agent or project)."""
     from seed.core.paths import agent_id_default, agent_memory_dir, agent_project_data_subdir
 
@@ -190,7 +188,7 @@ def _utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def episodic_project_changed(metadata: Optional[Dict[str, Any]], project_id: Optional[str]) -> bool:
+def episodic_project_changed(metadata: dict[str, Any] | None, project_id: str | None) -> bool:
     """True when a prior episodic snapshot exists and the bound project id changed."""
     if not isinstance(metadata, dict):
         return False
@@ -201,7 +199,7 @@ def episodic_project_changed(metadata: Optional[Dict[str, Any]], project_id: Opt
     return got != want
 
 
-def episodic_needs_bootstrap(metadata: Optional[Dict[str, Any]]) -> bool:
+def episodic_needs_bootstrap(metadata: dict[str, Any] | None) -> bool:
     """True when this session has never scanned experiences (first LLM turn)."""
     if _ea.pick_default("1", *_ea.MEMORY_INJECT).lower() in ("0", "false", "no"):
         return False
@@ -211,10 +209,10 @@ def episodic_needs_bootstrap(metadata: Optional[Dict[str, Any]]) -> bool:
 
 
 def refresh_episodic_snapshot(
-    metadata: Dict[str, Any],
+    metadata: dict[str, Any],
     agent_id: str,
-    session_id: Optional[str],
-    project_id: Optional[str] = None,
+    session_id: str | None,
+    project_id: str | None = None,
 ) -> None:
     """
     Scan ``memory/experiences`` and store a frozen block on session metadata.
@@ -252,8 +250,8 @@ def refresh_episodic_snapshot(
 
 
 def apply_persisted_episodic_to_messages(
-    messages: List[Dict[str, Any]],
-    metadata: Optional[Dict[str, Any]],
+    messages: list[dict[str, Any]],
+    metadata: dict[str, Any] | None,
 ) -> None:
     """Append metadata episodic block to ``messages[0]`` (after compact/skills content)."""
     if not messages or messages[0].get("role") != "system":
@@ -271,12 +269,12 @@ def apply_persisted_episodic_to_messages(
 
 
 def finalize_episodic_for_llm(
-    messages: List[Dict[str, Any]],
-    metadata: Optional[Dict[str, Any]],
+    messages: list[dict[str, Any]],
+    metadata: dict[str, Any] | None,
     *,
     agent_id: str,
-    session_id: Optional[str],
-    project_id: Optional[str] = None,
+    session_id: str | None,
+    project_id: str | None = None,
     compact_happened: bool = False,
 ) -> None:
     """

@@ -6,17 +6,16 @@ execution (sync tool handlers) also inherits the active context.
 from __future__ import annotations
 
 from contextvars import ContextVar
-from typing import Optional
 
-_session_id: ContextVar[Optional[str]] = ContextVar("session_id", default=None)
+_session_id: ContextVar[str | None] = ContextVar("session_id", default=None)
 _episodic_project_scoped: ContextVar[bool] = ContextVar(
     "episodic_project_scoped", default=False
 )
 _episodic_project_id: ContextVar[str] = ContextVar("episodic_project_id", default="")
-_project_workspace_cwd: ContextVar[Optional[str]] = ContextVar(
+_project_workspace_cwd: ContextVar[str | None] = ContextVar(
     "project_workspace_cwd", default=None
 )
-_instruction_bundle: ContextVar[Optional[str]] = ContextVar(
+_instruction_bundle: ContextVar[str | None] = ContextVar(
     "instruction_bundle", default=None
 )
 _vision_preset_id: ContextVar[str] = ContextVar("vision_preset_id", default="")
@@ -27,21 +26,21 @@ _video_gen_preset_id: ContextVar[str] = ContextVar("video_gen_preset_id", defaul
 _active_agent_id: ContextVar[str] = ContextVar("active_agent_id", default="")
 # 发起本次工具调用 / turn 的会话身份 (agent_id, project_id, session_id)。
 # 与 _session_id 的区别：带 project_id，且「未分类」归一化为 ""。
-_chat_ctx: ContextVar[Optional[tuple[str, str, str]]] = ContextVar("chat_ctx", default=None)
+_chat_ctx: ContextVar[tuple[str, str, str] | None] = ContextVar("chat_ctx", default=None)
 # 跨会话调用链（防环 & 深度限制）：((agent_id, project_id, session_id), ...)
 _session_call_chain: ContextVar[tuple[tuple[str, str, str], ...]] = ContextVar(
     "session_call_chain", default=()
 )
 
 
-def set_active_llm_session(session_id: Optional[str]) -> None:
+def set_active_llm_session(session_id: str | None) -> None:
     if session_id:
         _session_id.set(session_id)
     else:
         _session_id.set(None)
 
 
-def get_active_llm_session() -> Optional[str]:
+def get_active_llm_session() -> str | None:
     return _session_id.get()
 
 
@@ -71,13 +70,13 @@ def active_episodic_project_id() -> str:
     return _episodic_project_id.get() or ""
 
 
-def set_active_project_workspace(path: Optional[str]) -> None:
+def set_active_project_workspace(path: str | None) -> None:
     """Web UI chat: default shell cwd when tools omit ``cwd``."""
     p = (path or "").strip()
     _project_workspace_cwd.set(p if p else None)
 
 
-def get_active_project_workspace_cwd() -> Optional[str]:
+def get_active_project_workspace_cwd() -> str | None:
     return _project_workspace_cwd.get()
 
 
@@ -85,12 +84,12 @@ def clear_active_project_workspace() -> None:
     _project_workspace_cwd.set(None)
 
 
-def set_active_instruction_bundle(bundle: Optional[str]) -> None:
+def set_active_instruction_bundle(bundle: str | None) -> None:
     b = (bundle or "").strip()
     _instruction_bundle.set(b if b else None)
 
 
-def get_active_instruction_bundle() -> Optional[str]:
+def get_active_instruction_bundle() -> str | None:
     return _instruction_bundle.get()
 
 
@@ -98,7 +97,7 @@ def clear_active_instruction_bundle() -> None:
     _instruction_bundle.set(None)
 
 
-def set_active_vision_preset(preset_id: Optional[str]) -> None:
+def set_active_vision_preset(preset_id: str | None) -> None:
     _vision_preset_id.set((preset_id or "").strip())
 
 
@@ -110,7 +109,7 @@ def clear_active_vision_preset() -> None:
     _vision_preset_id.set("")
 
 
-def set_active_image_gen_preset(preset_id: Optional[str]) -> None:
+def set_active_image_gen_preset(preset_id: str | None) -> None:
     _image_gen_preset_id.set((preset_id or "").strip())
 
 
@@ -122,7 +121,7 @@ def clear_active_image_gen_preset() -> None:
     _image_gen_preset_id.set("")
 
 
-def set_active_audio_preset(preset_id: Optional[str]) -> None:
+def set_active_audio_preset(preset_id: str | None) -> None:
     _audio_preset_id.set((preset_id or "").strip())
 
 
@@ -134,7 +133,7 @@ def clear_active_audio_preset() -> None:
     _audio_preset_id.set("")
 
 
-def set_active_music_preset(preset_id: Optional[str]) -> None:
+def set_active_music_preset(preset_id: str | None) -> None:
     _music_preset_id.set((preset_id or "").strip())
 
 
@@ -146,7 +145,7 @@ def clear_active_music_preset() -> None:
     _music_preset_id.set("")
 
 
-def set_active_video_gen_preset(preset_id: Optional[str]) -> None:
+def set_active_video_gen_preset(preset_id: str | None) -> None:
     _video_gen_preset_id.set((preset_id or "").strip())
 
 
@@ -158,7 +157,7 @@ def clear_active_video_gen_preset() -> None:
     _video_gen_preset_id.set("")
 
 
-def set_active_agent_id(agent_id: Optional[str]) -> None:
+def set_active_agent_id(agent_id: str | None) -> None:
     _active_agent_id.set((agent_id or "").strip() or "default")
 
 
@@ -171,9 +170,9 @@ def clear_active_agent_id() -> None:
 
 
 def set_active_chat_ctx(
-    agent_id: Optional[str],
-    project_id: Optional[str],
-    session_id: Optional[str],
+    agent_id: str | None,
+    project_id: str | None,
+    session_id: str | None,
 ):
     """设置当前 turn 的会话身份；返回 Token，调用方用 ``reset`` 恢复旧值。
 
@@ -190,7 +189,7 @@ def set_active_chat_ctx(
     return _chat_ctx.set((aid, pid, sid))
 
 
-def get_active_chat_ctx() -> Optional[tuple[str, str, str]]:
+def get_active_chat_ctx() -> tuple[str, str, str] | None:
     """当前会话身份 (agent_id, project_id, session_id)；无则 None。"""
     return _chat_ctx.get()
 

@@ -7,7 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from seed.core.config_plane import project_root
 
@@ -24,7 +24,7 @@ class SectionInfo:
     summary: str
 
 
-def releases_root(base: Optional[Path] = None) -> Path:
+def releases_root(base: Path | None = None) -> Path:
     root = (base or project_root()) / "releases"
     root.mkdir(parents=True, exist_ok=True)
     return root
@@ -37,7 +37,7 @@ def parse_bundle_ref(ref: str) -> tuple[str, str]:
     return m.group(1).strip(), m.group(2).strip()
 
 
-def bundle_dir(name: str, version: str, base: Optional[Path] = None) -> Path:
+def bundle_dir(name: str, version: str, base: Path | None = None) -> Path:
     return releases_root(base) / f"{name}@{version}"
 
 
@@ -93,7 +93,7 @@ def publish_release(
     version: str,
     content: str,
     *,
-    base: Optional[Path] = None,
+    base: Path | None = None,
     bootstrap_max_chars: int = 4000,
 ) -> Path:
     """Write immutable release directory with manifest + full.md."""
@@ -137,7 +137,7 @@ def publish_release(
     return bdir
 
 
-def load_manifest(bundle_ref: str, base: Optional[Path] = None) -> dict[str, Any]:
+def load_manifest(bundle_ref: str, base: Path | None = None) -> dict[str, Any]:
     name, version = parse_bundle_ref(bundle_ref)
     path = bundle_dir(name, version, base) / "manifest.json"
     if not path.is_file():
@@ -148,7 +148,7 @@ def load_manifest(bundle_ref: str, base: Optional[Path] = None) -> dict[str, Any
     return raw
 
 
-def list_releases(base: Optional[Path] = None) -> list[str]:
+def list_releases(base: Path | None = None) -> list[str]:
     root = releases_root(base)
     out: list[str] = []
     for p in sorted(root.iterdir()):
@@ -165,7 +165,7 @@ def read_section_text(
     end_line: int | None = None,
     pattern: str | None = None,
     max_chars: int = 12000,
-    base: Optional[Path] = None,
+    base: Path | None = None,
 ) -> str:
     """Read release content by section id or line range (for instruction_read tool)."""
     name, version = parse_bundle_ref(bundle_ref)
@@ -214,7 +214,7 @@ def resolve_bootstrap(
     *,
     mode: str = "bootstrap",
     sections: list[str] | None = None,
-    base: Optional[Path] = None,
+    base: Path | None = None,
 ) -> str:
     """Build markdown appendix for system prompt (TOC + optional section bodies)."""
     manifest = load_manifest(bundle_ref, base=base)

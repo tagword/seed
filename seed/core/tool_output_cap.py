@@ -6,7 +6,6 @@ import logging
 import os
 import re
 from datetime import datetime, timezone
-from typing import Optional
 
 from seed.core import env_access as _ea
 
@@ -61,7 +60,7 @@ def _active_agent_and_session() -> tuple[str, str]:
         return "default", "session"
 
 
-def _write_artifact(*, kind: str, name_hint: str, text: str) -> Optional[str]:
+def _write_artifact(*, kind: str, name_hint: str, text: str) -> str | None:
     if not _artifacts_enabled():
         return None
     if len(text or "") < _artifact_min_chars():
@@ -109,10 +108,7 @@ def cap_tool_output_for_context(text: str, *, tool_name: str = "tool") -> str:
     keep = min(excerpt_budget, _artifact_summary_chars())
     head = keep // 2
     tail = keep - head
-    if len(text) <= keep:
-        excerpt = text
-    else:
-        excerpt = text[:head] + "\n...[中间省略]...\n" + text[-tail:]
+    excerpt = text if len(text) <= keep else text[:head] + "\n...[中间省略]...\n" + text[-tail:]
 
     result = f"{header}\n\n{excerpt}"
     if len(result) > max_chars:

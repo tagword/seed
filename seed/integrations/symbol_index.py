@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import logging
 import os
 import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
 
@@ -41,17 +42,17 @@ class SymbolEntry:
     container: str = ""
     signature: str = ""
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 @dataclass
 class SymbolIndex:
     root: str
-    symbols: List[SymbolEntry] = field(default_factory=list)
+    symbols: list[SymbolEntry] = field(default_factory=list)
     built_at: str = ""
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "root": self.root,
             "built_at": self.built_at,
@@ -59,7 +60,7 @@ class SymbolIndex:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> SymbolIndex:
+    def from_dict(cls, data: dict[str, Any]) -> SymbolIndex:
         syms = []
         for raw in data.get("symbols") or []:
             if not isinstance(raw, dict):
@@ -86,8 +87,8 @@ def _should_skip_dir(name: str) -> bool:
     return name.startswith(".") and name not in (".",) or name in _SKIP_DIRS
 
 
-def iter_source_files(root: Path, *, max_files: int = 500) -> List[Path]:
-    out: List[Path] = []
+def iter_source_files(root: Path, *, max_files: int = 500) -> list[Path]:
+    out: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not _should_skip_dir(d)]
         for fn in filenames:
@@ -98,7 +99,7 @@ def iter_source_files(root: Path, *, max_files: int = 500) -> List[Path]:
     return out
 
 
-def _index_python_file(path: Path, root: Path) -> List[SymbolEntry]:
+def _index_python_file(path: Path, root: Path) -> list[SymbolEntry]:
     rel = str(path.relative_to(root))
     try:
         source = path.read_text(encoding="utf-8", errors="replace")
@@ -108,8 +109,8 @@ def _index_python_file(path: Path, root: Path) -> List[SymbolEntry]:
 
     class _Visitor(ast.NodeVisitor):
         def __init__(self) -> None:
-            self.entries: List[SymbolEntry] = []
-            self._class_stack: List[str] = []
+            self.entries: list[SymbolEntry] = []
+            self._class_stack: list[str] = []
 
         def visit_ClassDef(self, node: ast.ClassDef) -> None:
             self.entries.append(
@@ -147,7 +148,7 @@ def _index_python_file(path: Path, root: Path) -> List[SymbolEntry]:
     return v.entries
 
 
-def _index_via_ctags(root: Path, *, max_files: int = 500) -> List[SymbolEntry]:
+def _index_via_ctags(root: Path, *, max_files: int = 500) -> list[SymbolEntry]:
     try:
         proc = subprocess.run(
             [
@@ -167,7 +168,7 @@ def _index_via_ctags(root: Path, *, max_files: int = 500) -> List[SymbolEntry]:
         return []
     if proc.returncode not in (0, 1):
         return []
-    out: List[SymbolEntry] = []
+    out: list[SymbolEntry] = []
     for line in (proc.stdout or "").splitlines()[: max_files * 3]:
         parts = line.split(None, 2)
         if len(parts) < 3:
@@ -178,10 +179,8 @@ def _index_via_ctags(root: Path, *, max_files: int = 500) -> List[SymbolEntry]:
         path_part, _extras = rest.split(" ", 1)[0], rest
         line_no = 0
         if "(" in _extras:
-            try:
+            with contextlib.suppress(ValueError):
                 line_no = int(_extras.split("(", 1)[1].split(")", 1)[0])
-            except ValueError:
-                pass
         kind: SymbolKind = "unknown"
         low = _typ.lower()
         if "function" in low or "method" in low:
@@ -203,7 +202,7 @@ def build_symbol_index(root: str | Path, *, use_ctags: bool = True) -> SymbolInd
     if not base.is_dir():
         raise ValueError(f"Not a directory: {base}")
 
-    symbols: List[SymbolEntry] = []
+    symbols: list[SymbolEntry] = []
     if use_ctags:
         symbols.extend(_index_via_ctags(base))
 
@@ -228,7 +227,7 @@ def index_cache_path(root: Path) -> Path:
     return root / ".seed" / "symbol_index.json"
 
 
-def load_cached_index(root: str | Path) -> Optional[SymbolIndex]:
+def load_cached_index(root: str | Path) -> SymbolIndex | None:
     p = index_cache_path(Path(root).resolve())
     if not p.is_file():
         return None
@@ -252,12 +251,12 @@ def search_symbols(
     kind: str = "all",
     path_prefix: str = "",
     limit: int = 30,
-) -> List[SymbolEntry]:
+) -> list[SymbolEntry]:
     q = (query or "").strip().lower()
     if not q:
         return []
     pref = (path_prefix or "").strip().replace("\\", "/")
-    out: List[SymbolEntry] = []
+    out: list[SymbolEntry] = []
     for s in index.symbols:
         if kind != "all" and s.kind != kind:
             continue
@@ -270,7 +269,7 @@ def search_symbols(
     return out
 
 
-def python_definition_at(filepath: Path, line: int, column: int = 0) -> Optional[SymbolEntry]:
+def python_definition_at(filepath: Path, line: int, column: int = 0) -> SymbolEntry | None:
     """Naive go-to-definition using AST (same file / import names)."""
     try:
         source = filepath.read_text(encoding="utf-8", errors="replace")

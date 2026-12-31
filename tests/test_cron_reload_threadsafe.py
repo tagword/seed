@@ -14,8 +14,6 @@
 import asyncio
 import threading
 
-import pytest
-
 import seed.integrations.cron_sched as cs
 
 

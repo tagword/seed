@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from seed.integrations.mcp_client import MCPStdioSession, reset_mcp_manager
+from seed.integrations.mcp_client import MCPSseSession, MCPStdioSession, reset_mcp_manager
 from seed.integrations.mcp_config import MCPServerConfig, save_mcp_config
+from tests.fixtures.mcp_fake_sse_server import run_server
 
 _FAKE = Path(__file__).resolve().parent / "fixtures" / "mcp_fake_server.py"
 
@@ -79,16 +80,6 @@ def test_probe_mcp_server_config(tmp_path, monkeypatch) -> None:
     out = probe_mcp_server_config(cfg)
     assert out.get("ok") is True
     assert "echo" in (out.get("tools") or [])
-
-import threading
-import time
-
-import httpx
-import pytest
-
-from seed.integrations.mcp_client import MCPSseSession, reset_mcp_manager
-from seed.integrations.mcp_config import MCPServerConfig
-from tests.fixtures.mcp_fake_sse_server import run_server
 
 
 @pytest.fixture(autouse=True)

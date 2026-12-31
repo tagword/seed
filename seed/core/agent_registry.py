@@ -9,7 +9,7 @@ Seed 是库（内核引擎），不能单独运行。宿主（如 CodeAgent、�
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any
 
 from seed.core.turn_loop import AutonomousAgent
 
@@ -29,9 +29,9 @@ class AgentHandle:
 
     def __init__(
         self,
-        agent: Optional[AutonomousAgent] = None,
-        url: Optional[str] = None,
-        metadata: Optional[Dict[str, Any]] = None,
+        agent: AutonomousAgent | None = None,
+        url: str | None = None,
+        metadata: dict[str, Any] | None = None,
     ):
         if agent is None and url is None:
             raise ValueError("Either agent (same-process) or url (cross-process) must be provided")
@@ -113,12 +113,12 @@ class AgentRegistry:
         result = handle.run_task("implement login API")
     """
 
-    _instance: Optional["AgentRegistry"] = None
+    _instance: AgentRegistry | None = None
 
-    def __new__(cls) -> "AgentRegistry":
+    def __new__(cls) -> AgentRegistry:
         if cls._instance is None:
             cls._instance = super().__new__(cls)
-            cls._instance._handles: Dict[str, AgentHandle] = {}
+            cls._instance._handles: dict[str, AgentHandle] = {}
         return cls._instance
 
     @classmethod
@@ -137,7 +137,7 @@ class AgentRegistry:
         logger.info(f"Registered agent '{agent_id}'")
 
     @classmethod
-    def get(cls, agent_id: str) -> Optional[AgentHandle]:
+    def get(cls, agent_id: str) -> AgentHandle | None:
         """Look up an agent handle by id.
 
         Args:
@@ -149,7 +149,7 @@ class AgentRegistry:
         return cls()._handles.get(agent_id)
 
     @classmethod
-    def list(cls) -> Dict[str, AgentHandle]:
+    def list(cls) -> dict[str, AgentHandle]:
         """Return a copy of all registered agent handles."""
         return dict(cls()._handles)
 

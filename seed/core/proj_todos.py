@@ -6,7 +6,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from seed.core.paths import agent_project_data_subdir
 
@@ -28,7 +28,7 @@ def _store_path(agent_id: str, project_id: str) -> Path:
     return d / "store.json"
 
 
-def _load(agent_id: str, project_id: str) -> Dict[str, Any]:
+def _load(agent_id: str, project_id: str) -> dict[str, Any]:
     path = _store_path(agent_id, project_id)
     if not path.is_file():
         return {"items": []}
@@ -47,7 +47,7 @@ def _load(agent_id: str, project_id: str) -> Dict[str, Any]:
 _save_lock = threading.Lock()
 
 
-def _save(agent_id: str, project_id: str, data: Dict[str, Any]) -> None:
+def _save(agent_id: str, project_id: str, data: dict[str, Any]) -> None:
     with _save_lock:
         path = _store_path(agent_id, project_id)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -60,12 +60,12 @@ def list_todos(
     agent_id: str,
     project_id: str,
     *,
-    status: Optional[str] = None,
-    session_id: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    status: str | None = None,
+    session_id: str | None = None,
+) -> list[dict[str, Any]]:
     items = [x for x in _load(agent_id, project_id)["items"] if isinstance(x, dict)]
     st = (status or "").strip().lower() or None
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for it in items:
         if st and str(it.get("status") or "").strip().lower() != st:
             continue
@@ -85,7 +85,7 @@ def create_todo(
     content: str,
     session_id: str = "",
     status: str = "pending",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     c = (content or "").strip()
     if not c:
         raise ValueError("content required")
@@ -110,14 +110,14 @@ def update_todo(
     agent_id: str,
     project_id: str,
     todo_id: str,
-    updates: Dict[str, Any],
-) -> Optional[Dict[str, Any]]:
+    updates: dict[str, Any],
+) -> dict[str, Any] | None:
     tid = (todo_id or "").strip()
     if not tid:
         return None
     data = _load(agent_id, project_id)
     items = [x for x in data["items"] if isinstance(x, dict)]
-    found: Optional[Dict[str, Any]] = None
+    found: dict[str, Any] | None = None
     for it in items:
         if str(it.get("id") or "").strip() != tid:
             continue

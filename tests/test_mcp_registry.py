@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from seed.core.tool_runtime import ToolRegistry
-from seed.integrations.mcp_config import save_mcp_config
 from seed.integrations.mcp_client import reset_mcp_manager
+from seed.integrations.mcp_config import save_mcp_config
 from seed.integrations.mcp_registry import (
     input_schema_to_parameters,
     mcp_registry_tool_name,

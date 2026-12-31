@@ -1,8 +1,8 @@
 """Tool execution framework - Handles command execution and tracking"""
 
-from typing import Optional, Dict, Any, List
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any, Optional
 
 from seed.core.models import PortingModule
 
@@ -18,8 +18,8 @@ class ToolExecution:
     error: Optional[str] = None
     payload_size: int = 0
     execution_duration: float = 0.0
-    
-    def to_dict(self) -> Dict[str, Any]:
+
+    def to_dict(self) -> dict[str, Any]:
         return {
             'success': self.success,
             'handled': self.handled,
@@ -36,11 +36,11 @@ class ToolExecution:
 class ExecutionContext:
     """Context for tool execution"""
     tool_name: str
-    arguments: Dict[str, Any]
-    env_vars: Dict[str, str] = field(default_factory=dict)
+    arguments: dict[str, Any]
+    env_vars: dict[str, str] = field(default_factory=dict)
     timeout: float = 60.0
     working_dir: Optional[str] = None
-    
+
     def with_env(self, key: str, value: str) -> "ExecutionContext":
         new_ctx = ExecutionContext(
             tool_name=self.tool_name,
@@ -66,11 +66,11 @@ class ExecutionContext:
 
 class ToolRegistry:
     """Registry of available tools"""
-    
+
     def __init__(self):
-        self._tools: Dict[str, PortingModule] = {}
+        self._tools: dict[str, PortingModule] = {}
         self._auto_register()
-    
+
     def _auto_register(self):
         """Auto-register common tools"""
         # BashTool - Execute shell commands
@@ -79,33 +79,33 @@ class ToolRegistry:
             description='Execute shell commands',
             category='system'
         )
-        
+
         # FileReadTool - Read file contents
         self._tools['FileReadTool'] = PortingModule(
             name='FileReadTool',
             description='Read file contents',
             category='filesystem'
         )
-        
+
         # FileEditTool - Edit files
         self._tools['FileEditTool'] = PortingModule(
             name='FileEditTool',
             description='Edit file contents',
             category='filesystem'
         )
-        
+
         # FileSystemTool - File system operations
         self._tools['FileSystemTool'] = PortingModule(
             name='FileSystemTool',
             description='File system operations',
             category='filesystem'
         )
-    
+
     def get_tool(self, name: str) -> Optional[PortingModule]:
         """Get tool by name"""
         return self._tools.get(name)
-    
-    def list_tools(self, category: Optional[str] = None) -> List[PortingModule]:
+
+    def list_tools(self, category: Optional[str] = None) -> list[PortingModule]:
         """List all tools, optionally filtered by category"""
         if category is None:
             return list(self._tools.values())
@@ -115,18 +115,18 @@ class ToolRegistry:
 def execute_tool(tool_name: str, payload: str, ctx: Optional[ExecutionContext] = None) -> ToolExecution:
     """
     Execute a tool with the given payload.
-    
+
     Arguments:
         tool_name: Name of the tool to execute
         payload: Tool payload (typically JSON string)
         ctx: Optional execution context with environment
-    
+
     Returns:
         ToolExecution result
     """
     registry = ToolRegistry()
     tool = registry.get_tool(tool_name)
-    
+
     if tool is None:
         return ToolExecution(
             success=False,
@@ -135,7 +135,7 @@ def execute_tool(tool_name: str, payload: str, ctx: Optional[ExecutionContext] =
             result=f"Unknown tool: {tool_name}",
             timestamp=datetime.now()
         )
-    
+
     # Mock execution - in real impl would actually execute
     # Here we just return handled status
     return ToolExecution(

@@ -5,14 +5,14 @@ import hashlib
 import logging
 import threading
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from seed.core import env_access as _ea
 
 logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
-_seen: Dict[str, float] = {}
+_seen: dict[str, float] = {}
 
 _ID_FIELDS = (
     "delivery_id",
@@ -25,7 +25,7 @@ _ID_FIELDS = (
 )
 
 
-def _scalar_id(v: Any) -> Optional[str]:
+def _scalar_id(v: Any) -> str | None:
     if isinstance(v, str) and v.strip():
         return v.strip()
     if isinstance(v, bool):
@@ -37,7 +37,7 @@ def _scalar_id(v: Any) -> Optional[str]:
     return None
 
 
-def _pick_id_from_dict(obj: Dict[str, Any], depth: int = 0) -> Optional[str]:
+def _pick_id_from_dict(obj: dict[str, Any], depth: int = 0) -> str | None:
     if depth > 4 or not isinstance(obj, dict):
         return None
     for k in _ID_FIELDS:
@@ -54,7 +54,7 @@ def _pick_id_from_dict(obj: Dict[str, Any], depth: int = 0) -> Optional[str]:
     return None
 
 
-def compute_webhook_dedup_key(data: Dict[str, Any], raw_body: bytes) -> str:
+def compute_webhook_dedup_key(data: dict[str, Any], raw_body: bytes) -> str:
     """
     Prefer platform-provided delivery / event id; otherwise hash identical raw body
     (retries usually reuse the same payload).
@@ -118,7 +118,7 @@ def try_acquire(dedup_key: str) -> bool:
     return True
 
 
-def try_acquire_report(dedup_key: str) -> Tuple[bool, str]:
+def try_acquire_report(dedup_key: str) -> tuple[bool, str]:
     """Returns (is_new, dedup_key)."""
     if not dedup_enabled():
         return True, dedup_key

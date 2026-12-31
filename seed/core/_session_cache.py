@@ -9,20 +9,20 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
-from typing import Any, DefaultDict, Dict, List, Set
+from typing import Any
 
 from seed.core.models import Session
 
 # In-memory session cache, keyed by _memkey(agent_id, session_id, project_id)
-SESSIONS: Dict[str, Session] = {}
+SESSIONS: dict[str, Session] = {}
 # Active WebSocket connections by session key
-WS_BY_SESSION: DefaultDict[str, Set[Any]] = defaultdict(set)
+WS_BY_SESSION: defaultdict[str, set[Any]] = defaultdict(set)
 # Cancel events for active chats
-ACTIVE_CHAT_CANCELS: Dict[str, threading.Event] = {}
+ACTIVE_CHAT_CANCELS: dict[str, threading.Event] = {}
 # Pending in-flight message injections, keyed by _memkey(agent_id, session_id, project_id)
 # When a chat session is busy, new messages are queued here and picked up by
 # the running tool loop at the next round boundary.
-PENDING_INJECTIONS: Dict[str, List[Dict[str, Any]]] = {}
+PENDING_INJECTIONS: dict[str, list[dict[str, Any]]] = {}
 
 
 def _memkey(agent_id: str, session_id: str, project_id: str = "") -> str:

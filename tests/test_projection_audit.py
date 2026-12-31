@@ -15,8 +15,8 @@ from seed.core.agent_context import (
 )
 from seed.core.projection_audit import (
     append_projection_audit_usage,
-    load_projection_audit_snapshot,
     list_projection_audit_index,
+    load_projection_audit_snapshot,
     persist_llm_projection_audit,
     projection_audit_enabled,
 )
@@ -132,6 +132,7 @@ def test_prune_dry_run_changes_nothing(tmp_path: Path) -> None:
 
 def test_prune_by_age(tmp_path: Path) -> None:
     import os as _os
+
     from seed.core.projection_audit import prune_projection_audit
 
     d = tmp_path / "sess"
@@ -147,6 +148,7 @@ def test_prune_by_age(tmp_path: Path) -> None:
 
 def test_prune_dry_run_reports_without_deleting(tmp_path: Path) -> None:
     import os as _os
+
     from seed.core.projection_audit import prune_projection_audit
 
     d = tmp_path / "sess"
@@ -183,6 +185,7 @@ def test_prune_unlimited_keeps_all(tmp_path: Path) -> None:
 
 def test_prune_root_walks_sessions(tmp_path: Path) -> None:
     import os as _os
+
     from seed.core.projection_audit import prune_projection_audit_root
 
     for name in ("a", "b"):

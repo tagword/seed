@@ -1,6 +1,4 @@
-import os
 
-import pytest
 
 from seed.core import env_access as ea
 

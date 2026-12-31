@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import os
 import re
 import uuid
 from pathlib import Path
-from typing import Optional
 
 _SAFE = re.compile(r"[^a-zA-Z0-9._-]+")
 
@@ -37,7 +35,7 @@ def save_session_media(
     raw_bytes: bytes,
     filename: str,
     mime: str = "",
-    attachment_id: Optional[str] = None,
+    attachment_id: str | None = None,
 ) -> tuple[str, Path]:
     """Persist bytes under session attachments; return (attachment_id, absolute path)."""
     aid = (attachment_id or "").strip() or uuid.uuid4().hex[:12]
@@ -54,7 +52,7 @@ def resolve_session_media_path(
     agent_id: str,
     session_id: str,
     attachment_id: str,
-) -> Optional[Path]:
+) -> Path | None:
     """Find attachment file by id prefix in session directory."""
     aid = (attachment_id or "").strip()
     if not aid:

@@ -1,20 +1,20 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from collections.abc import Sequence
 from pathlib import Path
-from typing import List, Optional
 
 from seed.core.env_access import PROJECT_ROOT, pick_nonempty
 
 
 def build_system_prompt(
     *,
-    base: Optional[Path] = None,
+    base: Path | None = None,
     header: str = "The following is your configuration (Markdown). Obey it.",
-    filenames: Optional[Sequence[str]] = None,
-    agent_id: Optional[str] = None,
+    filenames: Sequence[str] | None = None,
+    agent_id: str | None = None,
 ) -> str:
     """
     Concatenate config/*.md files that exist. Ensures defaults exist if dir is empty.
@@ -31,7 +31,7 @@ def build_system_prompt(
     ensure_default_config_files(root)
     # Load persona markdown from agents/<id>/persona/*.md (default agent),
     # not from global config/*.md.
-    persona_dir: Optional[Path] = None
+    persona_dir: Path | None = None
     resolved_agent_id: str = "default"
     try:
         from seed.core.paths import agent_id_default, agent_persona_dir, ensure_agent_dirs
@@ -41,7 +41,7 @@ def build_system_prompt(
         persona_dir = agent_persona_dir(resolved_agent_id, base=root)
     except Exception:
         pass
-    fnames: List[str]
+    fnames: list[str]
     if filenames is not None:
         fnames = [f for f in filenames if f in CONFIG_FILENAMES]
         if not fnames:
@@ -52,7 +52,7 @@ def build_system_prompt(
     # Build variables dict for render_persona
     vars_dict = _build_seed_vars_dict(resolved_agent_id, root)
 
-    parts: List[str] = [header, ""]
+    parts: list[str] = [header, ""]
     for fname in fnames:
         p = (persona_dir / fname) if persona_dir is not None else (cfg / fname)
         text = _read_if_exists(p)
@@ -122,7 +122,7 @@ def build_system_prompt(
     return (body + suffix).strip()
 
 
-def ensure_default_config_files(base: Optional[Path] = None) -> None:
+def ensure_default_config_files(base: Path | None = None) -> None:
     """
     Create minimal on-disk defaults if missing (does not overwrite).
 
@@ -328,7 +328,7 @@ def ensure_default_config_files(base: Optional[Path] = None) -> None:
         pass
 
 
-CONFIG_FILENAMES: List[str] = [
+CONFIG_FILENAMES: list[str] = [
     "agent.md",
     "identity.md",
     "soul.md",
@@ -431,7 +431,7 @@ def config_dir() -> Path:
     return project_root() / "config"
 
 
-def _read_if_exists(path: Path) -> Optional[str]:
+def _read_if_exists(path: Path) -> str | None:
     if not path.is_file():
         return None
     try:
@@ -442,7 +442,7 @@ def _read_if_exists(path: Path) -> Optional[str]:
 
 
 
-def _load_plugin_toggles(cfg: Path) -> Optional[dict[str, bool]]:
+def _load_plugin_toggles(cfg: Path) -> dict[str, bool] | None:
     """Read ``plugins`` map from host config (CodeAgent / generic seed name)."""
     for name in ("codeagent.plugins.json", "seed.plugins.json"):
         path = cfg / name
@@ -460,13 +460,13 @@ def _load_plugin_toggles(cfg: Path) -> Optional[dict[str, bool]]:
     return None
 
 
-def _plugin_skill_appendices(cfg: Path, base: Optional[Path] = None) -> List[str]:
+def _plugin_skill_appendices(cfg: Path, base: Path | None = None) -> list[str]:
     """Extra Markdown blocks from ``config/skills/<name>.md`` when enabled in plugins JSON."""
     skills_dir = cfg / "skills"
     if not skills_dir.is_dir():
         return []
     toggles = _load_plugin_toggles(cfg)
-    chunks: List[str] = []
+    chunks: list[str] = []
     for p in sorted(skills_dir.glob("*.md")):
         if p.name.startswith("."):
             continue
@@ -516,13 +516,11 @@ def _ensure_default_seed_cron_json(cfg: Path) -> None:
                 return
             except OSError:
                 pass
-    try:
+    with contextlib.suppress(OSError):
         dest.write_text(_DEFAULT_SEED_CRON_JSON.strip() + "\n", encoding="utf-8")
-    except OSError:
-        pass
 
 
-def materialize_seed_cron_json(base: Optional[Path] = None) -> Path:
+def materialize_seed_cron_json(base: Path | None = None) -> Path:
     """Ensure ``config/`` exists and ``seed.cron.json`` is present (create from example/embed if missing)."""
     root = project_root() if base is None else base.resolve()
     cfg = root / "config"
@@ -531,7 +529,7 @@ def materialize_seed_cron_json(base: Optional[Path] = None) -> Path:
     return cfg / "seed.cron.json"
 
 
-def materialize_codeagent_cron_json(base: Optional[Path] = None) -> Path:
+def materialize_codeagent_cron_json(base: Path | None = None) -> Path:
     """Deprecated: use :func:`materialize_seed_cron_json`."""
     return materialize_seed_cron_json(base)
 

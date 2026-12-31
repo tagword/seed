@@ -6,7 +6,7 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from seed.core.config_plane import config_dir, project_root
 
@@ -36,12 +36,12 @@ class HookEntry:
     timeout_sec: int = 30
 
 
-def hooks_config_path(base: Optional[Path] = None) -> Path:
+def hooks_config_path(base: Path | None = None) -> Path:
     root = config_dir() if base is None else (base.resolve() / "config")
     return root / HOOKS_CONFIG_FILENAME
 
 
-def load_hooks_config(base: Optional[Path] = None) -> dict[str, Any]:
+def load_hooks_config(base: Path | None = None) -> dict[str, Any]:
     path = hooks_config_path(base)
     if not path.is_file():
         return dict(_DEFAULT)
@@ -53,7 +53,7 @@ def load_hooks_config(base: Optional[Path] = None) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else dict(_DEFAULT)
 
 
-def save_hooks_config(data: dict[str, Any], base: Optional[Path] = None) -> Path:
+def save_hooks_config(data: dict[str, Any], base: Path | None = None) -> Path:
     path = hooks_config_path(base)
     path.parent.mkdir(parents=True, exist_ok=True)
     hooks = data.get("hooks")
@@ -68,14 +68,14 @@ def save_hooks_config(data: dict[str, Any], base: Optional[Path] = None) -> Path
     return path
 
 
-def ensure_default_hooks_config(base: Optional[Path] = None) -> None:
+def ensure_default_hooks_config(base: Path | None = None) -> None:
     path = hooks_config_path(base)
     if path.is_file():
         return
     save_hooks_config({"enabled": True, "hooks": []}, base=base or project_root())
 
 
-def list_hook_entries(base: Optional[Path] = None) -> list[HookEntry]:
+def list_hook_entries(base: Path | None = None) -> list[HookEntry]:
     raw = load_hooks_config(base)
     if not raw.get("enabled", True):
         return []
@@ -105,5 +105,5 @@ def list_hook_entries(base: Optional[Path] = None) -> list[HookEntry]:
     return out
 
 
-def hooks_for_event(event: str, base: Optional[Path] = None) -> list[HookEntry]:
+def hooks_for_event(event: str, base: Path | None = None) -> list[HookEntry]:
     return [h for h in list_hook_entries(base) if h.enabled and h.event == event]

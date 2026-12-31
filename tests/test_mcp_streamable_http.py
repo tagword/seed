@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Optional
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from seed.integrations.mcp_client import MCPClientManager, MCPError, MCPStreamableHttpSession
 from seed.integrations.mcp_config import MCPServerConfig
-
 
 # ------------------------------------------------------------------ #
 #  Fixtures
@@ -366,7 +365,7 @@ class TestSkills:
     def test_list_skills_falls_back_to_prompts(self, cfg: MCPServerConfig) -> None:
         sess = MCPStreamableHttpSession(cfg)
 
-        def fake_request(method: str, params: Optional[Dict[str, Any]] = None, *, timeout: float = 60.0) -> Any:
+        def fake_request(method: str, params: dict[str, Any] | None = None, *, timeout: float = 60.0) -> Any:
             assert method == "prompts/list"
             return {
                 "prompts": [
@@ -390,7 +389,7 @@ class TestSkills:
     def test_call_skill_falls_back_to_prompt_get(self, cfg: MCPServerConfig) -> None:
         sess = MCPStreamableHttpSession(cfg)
 
-        def fake_request(method: str, params: Optional[Dict[str, Any]] = None, *, timeout: float = 60.0) -> Any:
+        def fake_request(method: str, params: dict[str, Any] | None = None, *, timeout: float = 60.0) -> Any:
             assert method == "prompts/get"
             assert params == {"name": "summarize", "arguments": {"text": "hello"}}
             return {
@@ -409,7 +408,7 @@ class TestSkills:
     def test_list_skills_falls_back_to_tools(self, cfg: MCPServerConfig) -> None:
         sess = MCPStreamableHttpSession(cfg)
 
-        def fake_request(method: str, params: Optional[Dict[str, Any]] = None, *, timeout: float = 60.0) -> Any:
+        def fake_request(method: str, params: dict[str, Any] | None = None, *, timeout: float = 60.0) -> Any:
             if method == "prompts/list":
                 raise MCPError("MCP error: {'code': -32601, 'message': 'Method not found'}")
             assert method == "tools/list"
@@ -425,7 +424,7 @@ class TestSkills:
     def test_call_skill_falls_back_to_tool_call(self, cfg: MCPServerConfig) -> None:
         sess = MCPStreamableHttpSession(cfg)
 
-        def fake_request(method: str, params: Optional[Dict[str, Any]] = None, *, timeout: float = 60.0) -> Any:
+        def fake_request(method: str, params: dict[str, Any] | None = None, *, timeout: float = 60.0) -> Any:
             if method == "prompts/get":
                 raise MCPError("MCP error: {'code': -32601, 'message': 'Method not found'}")
             assert method == "tools/call"

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+
 from seed.core import llm_exec
 
 
@@ -75,8 +77,8 @@ def test_generate_stream_preserves_zero_temperature(monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 
 def _capture_minimax_payload(model, *, thinking, effort=None):
-    import json
     from unittest.mock import MagicMock, patch
+
     import seed.core.llm_exec as llm_exec
 
     captured = {}
@@ -213,10 +215,8 @@ def test_generate_does_not_retry_auth_errors(monkeypatch) -> None:
     exe = llm_exec.LLMAPIExecutor(
         baseURL="https://gw.example/v1", model="custom-reasoner"
     )
-    try:
+    with contextlib.suppress(llm_exec.LLMError):
         exe.generate([{"role": "user", "content": "hi"}])
-    except llm_exec.LLMError:
-        pass
     assert len(calls) == 1
 
 

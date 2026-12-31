@@ -35,16 +35,12 @@ from seed.core.llm_sess import (
     save_session_messages,
 )
 from seed.core.mem_sys import MemorySystem, MemorySystemError
-from seed.integrations.safety import (
-    check_bash_command,
-    enforce_bash_timeout,
-    sanitize_assistant_output,
-    sanitize_tool_output,
-)
 from seed.core.sess_store import SessionManager, SessionNotFoundError, SessionStore
-from seed.core.tool_runtime import ToolExecutionError, ToolExecutor, ToolRegistry as SeedToolRegistry
+from seed.core.tool_runtime import ToolExecutionError, ToolExecutor
+from seed.core.tool_runtime import ToolRegistry as SeedToolRegistry
 from seed.core.turn_loop import AutonomousAgent, TurnLoopConfig, TurnLoopEngine
 from seed.integrations import (
+    check_bash_command,
     compute_webhook_dedup_key,
     dedup_enabled,
     llm_generate_display_title,
@@ -53,10 +49,15 @@ from seed.integrations import (
     to_openai_chat_payload,
     try_acquire,
     try_acquire_report,
-    check_bash_command as services_check_bash,
-    enforce_bash_timeout as services_enforce_timeout,
-    sanitize_assistant_output as services_sanitize_output,
-    sanitize_tool_output as services_sanitize_tool,
+)
+from seed.integrations import (
+    enforce_bash_timeout as enforce_bash_timeout,
+)
+from seed.integrations import (
+    sanitize_assistant_output as sanitize_assistant_output,
+)
+from seed.integrations import (
+    sanitize_tool_output as sanitize_tool_output,
 )
 
 try:
@@ -122,4 +123,4 @@ __all__ = [
     "setup_builtin_tools",
 ]
 
-__version__ = "1.0.35"
+__version__ = "1.0.36"

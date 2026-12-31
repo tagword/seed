@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -10,7 +11,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from seed.core.env_access import MCP_ENABLED, MCP_INIT_TIMEOUT, env_truthy, pick_default
 from seed.integrations.mcp_config import MCPServerConfig, get_server_config, list_server_configs
@@ -42,14 +43,14 @@ def mcp_globally_enabled() -> bool:
 class MCPToolInfo:
     name: str
     description: str = ""
-    input_schema: Dict[str, Any] = field(default_factory=dict)
+    input_schema: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
 class MCPSkillInfo:
     name: str
     description: str = ""
-    arguments: List[Dict[str, Any]] = field(default_factory=list)
+    arguments: list[dict[str, Any]] = field(default_factory=list)
 
 
 class MCPStdioSession:
@@ -59,13 +60,13 @@ class MCPStdioSession:
         if cfg.transport != "stdio":
             raise MCPError(f"Unsupported transport {cfg.transport!r} for {cfg.server_id}")
         self.cfg = cfg
-        self._proc: Optional[subprocess.Popen[str]] = None
+        self._proc: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()
         self._req_id = 0
         self._ready = False
-        self._stderr_thread: Optional[threading.Thread] = None
+        self._stderr_thread: threading.Thread | None = None
         # 单读线程 + 队列：每次读都新建线程会让超时后的残留线程抢走后续响应（会话失步）
-        self._lines: Optional[queue.Queue[Optional[str]]] = None
+        self._lines: queue.Queue[str | None] | None = None
 
     def _attach_stderr_drain(self) -> None:
         """Prevent subprocess blocking when uvx/MCP writes progress to stderr."""
@@ -135,7 +136,7 @@ class MCPStdioSession:
         proc = self._proc
         if proc is None or proc.stdout is None:
             return
-        q: queue.Queue[Optional[str]] = queue.Queue()
+        q: queue.Queue[str | None] = queue.Queue()
         self._lines = q
         sid = self.cfg.server_id
 
@@ -157,10 +158,8 @@ class MCPStdioSession:
         self._lines = None
         self._ready = False
         if proc is not None:
-            try:
+            with contextlib.suppress(OSError):
                 proc.kill()
-            except OSError:
-                pass
 
     def _readline(self, timeout: float) -> str:
         q = self._lines
@@ -179,14 +178,14 @@ class MCPStdioSession:
             raise MCPError(f"MCP server {self.cfg.server_id} closed stdout")
         return line
 
-    def _write(self, msg: Dict[str, Any]) -> None:
+    def _write(self, msg: dict[str, Any]) -> None:
         if self._proc is None or self._proc.stdin is None:
             raise MCPError("MCP process not running")
         line = json.dumps(msg, ensure_ascii=False) + "\n"
         self._proc.stdin.write(line)
         self._proc.stdin.flush()
 
-    def _request(self, method: str, params: Optional[Dict[str, Any]] = None, *, timeout: float = 60.0) -> Any:
+    def _request(self, method: str, params: dict[str, Any] | None = None, *, timeout: float = 60.0) -> Any:
         self._req_id += 1
         rid = self._req_id
         self._write(
@@ -216,7 +215,7 @@ class MCPStdioSession:
                 return msg.get("result")
             # notifications / other responses — ignore for sync client
 
-    def _notify(self, method: str, params: Optional[Dict[str, Any]] = None) -> None:
+    def _notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         self._write({"jsonrpc": "2.0", "method": method, "params": params or {}})
 
     def _initialize(self) -> None:
@@ -241,14 +240,14 @@ class MCPStdioSession:
             (result.get("serverInfo") or {}).get("name", "?"),
         )
 
-    def list_tools(self) -> List[MCPToolInfo]:
+    def list_tools(self) -> list[MCPToolInfo]:
         with self._lock:
             self._start()
             result = self._request("tools/list", {}, timeout=30.0)
         tools_raw = []
         if isinstance(result, dict):
             tools_raw = result.get("tools") or []
-        out: List[MCPToolInfo] = []
+        out: list[MCPToolInfo] = []
         for t in tools_raw:
             if not isinstance(t, dict):
                 continue
@@ -264,7 +263,7 @@ class MCPStdioSession:
             )
         return out
 
-    def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None, *, timeout: float = 120.0) -> str:
+    def call_tool(self, name: str, arguments: dict[str, Any] | None = None, *, timeout: float = 120.0) -> str:
         with self._lock:
             self._start()
             result = self._request(
@@ -274,12 +273,12 @@ class MCPStdioSession:
             )
         return _format_tool_result(result)
 
-    def list_skills(self) -> List[MCPSkillInfo]:
+    def list_skills(self) -> list[MCPSkillInfo]:
         with self._lock:
             self._start()
             return _list_skills_via_request(self._request)
 
-    def call_skill(self, name: str, arguments: Optional[Dict[str, Any]] = None, *, timeout: float = 120.0) -> str:
+    def call_skill(self, name: str, arguments: dict[str, Any] | None = None, *, timeout: float = 120.0) -> str:
         with self._lock:
             self._start()
             return _call_skill_via_request(self._request, name, arguments or {}, timeout=timeout)
@@ -299,15 +298,15 @@ class MCPSseSession:
             raise MCPError(f"MCP SSE server {cfg.server_id!r}: url is required")
         self.cfg = cfg
         self._sse_url = cfg.url.strip().rstrip("/")
-        self._post_url: Optional[str] = None
+        self._post_url: str | None = None
         self._lock = threading.Lock()
         self._response_lock = threading.Lock()
         self._req_id = 0
-        self._pending: Dict[int, threading.Event] = {}
-        self._results: Dict[int, Any] = {}
+        self._pending: dict[int, threading.Event] = {}
+        self._results: dict[int, Any] = {}
         self._ready = False
         self._client: Any = None  # httpx.Client
-        self._sse_thread: Optional[threading.Thread] = None
+        self._sse_thread: threading.Thread | None = None
         self._close_flag = threading.Event()
 
     def _http_client(self) -> Any:
@@ -333,7 +332,7 @@ class MCPSseSession:
             )
         return self._client
 
-    def _parse_sse_event(self, line: str) -> tuple[Optional[str], Optional[str]]:
+    def _parse_sse_event(self, line: str) -> tuple[str | None, str | None]:
         """Parse a single SSE line. Returns (event_type, data) or (None, None)."""
         line = line.strip()
         if not line:
@@ -360,7 +359,7 @@ class MCPSseSession:
                         self.cfg.server_id, self._sse_url, response.status_code,
                     )
                     return
-                current_event: Optional[str] = None
+                current_event: str | None = None
                 data_lines: list[str] = []
 
                 for chunk in response.iter_lines():
@@ -460,10 +459,8 @@ class MCPSseSession:
         if not isinstance(result, dict):
             raise MCPError("initialize returned invalid result")
         # Send initialized notification (fire-and-forget)
-        try:
+        with contextlib.suppress(Exception):
             self._send_notification("notifications/initialized")
-        except Exception:
-            pass
         self._ready = True
         logger.info(
             "MCP SSE server %s ready: %s",
@@ -471,7 +468,7 @@ class MCPSseSession:
             (result.get("serverInfo") or {}).get("name", "?"),
         )
 
-    def _send_notification(self, method: str, params: Optional[Dict[str, Any]] = None) -> None:
+    def _send_notification(self, method: str, params: dict[str, Any] | None = None) -> None:
         """Send a JSON-RPC notification (no id)."""
         if self._post_url is None:
             raise MCPError("MCP SSE session not initialized (no endpoint)")
@@ -488,7 +485,7 @@ class MCPSseSession:
         )
         resp.raise_for_status()
 
-    def _request(self, method: str, params: Optional[Dict[str, Any]] = None, *, timeout: float = 60.0) -> Any:
+    def _request(self, method: str, params: dict[str, Any] | None = None, *, timeout: float = 60.0) -> Any:
         """Send a JSON-RPC request and wait for response."""
         if self._post_url is None:
             raise MCPError("MCP SSE session not initialized (no endpoint)")
@@ -547,14 +544,14 @@ class MCPSseSession:
                 self._results.pop(rid, None)
             raise MCPError(f"MCP SSE request failed: {e}") from e
 
-    def list_tools(self) -> List[MCPToolInfo]:
+    def list_tools(self) -> list[MCPToolInfo]:
         with self._lock:
             self._start()
             result = self._request("tools/list", {}, timeout=30.0)
         tools_raw = []
         if isinstance(result, dict):
             tools_raw = result.get("tools") or []
-        out: List[MCPToolInfo] = []
+        out: list[MCPToolInfo] = []
         for t in tools_raw:
             if not isinstance(t, dict):
                 continue
@@ -570,7 +567,7 @@ class MCPSseSession:
             )
         return out
 
-    def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None, *, timeout: float = 120.0) -> str:
+    def call_tool(self, name: str, arguments: dict[str, Any] | None = None, *, timeout: float = 120.0) -> str:
         with self._lock:
             self._start()
             result = self._request(
@@ -580,12 +577,12 @@ class MCPSseSession:
             )
         return _format_tool_result(result)
 
-    def list_skills(self) -> List[MCPSkillInfo]:
+    def list_skills(self) -> list[MCPSkillInfo]:
         with self._lock:
             self._start()
             return _list_skills_via_request(self._request)
 
-    def call_skill(self, name: str, arguments: Optional[Dict[str, Any]] = None, *, timeout: float = 120.0) -> str:
+    def call_skill(self, name: str, arguments: dict[str, Any] | None = None, *, timeout: float = 120.0) -> str:
         with self._lock:
             self._start()
             return _call_skill_via_request(self._request, name, arguments or {}, timeout=timeout)
@@ -593,10 +590,8 @@ class MCPSseSession:
     def close(self) -> None:
         self._close_flag.set()
         if self._client is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._client.close()
-            except Exception:
-                pass
             self._client = None
         self._ready = False
         # Wake up any pending waiters
@@ -646,14 +641,14 @@ def _is_method_not_found_error(exc: Exception) -> bool:
     return "-32601" in text or "method not found" in text or "not found" in text
 
 
-def _skill_info_from_entry(entry: Any) -> Optional[MCPSkillInfo]:
+def _skill_info_from_entry(entry: Any) -> MCPSkillInfo | None:
     if not isinstance(entry, dict):
         return None
     name = str(entry.get("name") or "").strip()
     if not name:
         return None
     raw_args = entry.get("arguments")
-    args: List[Dict[str, Any]] = []
+    args: list[dict[str, Any]] = []
     if isinstance(raw_args, list):
         args = [a for a in raw_args if isinstance(a, dict)]
     return MCPSkillInfo(
@@ -663,7 +658,7 @@ def _skill_info_from_entry(entry: Any) -> Optional[MCPSkillInfo]:
     )
 
 
-def _parse_skills_result(result: Any) -> List[MCPSkillInfo]:
+def _parse_skills_result(result: Any) -> list[MCPSkillInfo]:
     if isinstance(result, dict):
         raw = result.get("skills")
         if raw is None:
@@ -676,7 +671,7 @@ def _parse_skills_result(result: Any) -> List[MCPSkillInfo]:
         raw = []
     if not isinstance(raw, list):
         return []
-    out: List[MCPSkillInfo] = []
+    out: list[MCPSkillInfo] = []
     for item in raw:
         info = _skill_info_from_entry(item)
         if info is not None:
@@ -684,7 +679,7 @@ def _parse_skills_result(result: Any) -> List[MCPSkillInfo]:
     return out
 
 
-def _list_skills_via_request(request_fn: Any) -> List[MCPSkillInfo]:
+def _list_skills_via_request(request_fn: Any) -> list[MCPSkillInfo]:
     """List MCP prompts or tools exposed as WebUI "skills" (no non-standard skills/* RPC)."""
     try:
         return _parse_skills_result(request_fn("prompts/list", {}, timeout=30.0))
@@ -713,7 +708,7 @@ def _format_prompt_result(result: Any) -> str:
     messages = result.get("messages")
     if not isinstance(messages, list):
         return _format_tool_result(result)
-    parts: List[str] = []
+    parts: list[str] = []
     desc = str(result.get("description") or "").strip()
     if desc:
         parts.append(desc)
@@ -730,7 +725,7 @@ def _format_prompt_result(result: Any) -> str:
 def _call_skill_via_request(
     request_fn: Any,
     name: str,
-    arguments: Dict[str, Any],
+    arguments: dict[str, Any],
     *,
     timeout: float,
 ) -> str:
@@ -782,14 +777,14 @@ class MCPStreamableHttpSession:
             )
         self.cfg = cfg
         self._url = cfg.url.strip().rstrip("/")
-        self._session_id: Optional[str] = None
+        self._session_id: str | None = None
         self._negotiated_version: str = self._PROTOCOL_VERSION_HTTP
         self._last_resp_headers: Any = None  # last HTTP response headers (for sessionId extraction)
         self._lock = threading.Lock()
         self._response_lock = threading.Lock()
         self._req_id = 0
-        self._pending: Dict[int, threading.Event] = {}
-        self._results: Dict[int, Any] = {}
+        self._pending: dict[int, threading.Event] = {}
+        self._results: dict[int, Any] = {}
         self._ready = False
         self._client: Any = None  # httpx.Client
         self._close_flag = threading.Event()
@@ -822,7 +817,7 @@ class MCPStreamableHttpSession:
             )
         return self._client
 
-    def _headers(self) -> Dict[str, str]:
+    def _headers(self) -> dict[str, str]:
         """Return per-request extra headers for each POST.
 
         Includes:
@@ -831,7 +826,7 @@ class MCPStreamableHttpSession:
         - MCP-Protocol-Version: the negotiated version
         - MCP-Session-Id: if session is established
         """
-        h: Dict[str, str] = {
+        h: dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
             "MCP-Protocol-Version": self._negotiated_version,
@@ -916,10 +911,8 @@ class MCPStreamableHttpSession:
             )
 
         # Send initialized notification (fire-and-forget)
-        try:
+        with contextlib.suppress(Exception):
             self._send_notification("notifications/initialized")
-        except Exception:
-            pass
 
         self._ready = True
         logger.info(
@@ -933,7 +926,7 @@ class MCPStreamableHttpSession:
     # ------------------------------------------------------------------ #
 
     def _send_notification(
-        self, method: str, params: Optional[Dict[str, Any]] = None
+        self, method: str, params: dict[str, Any] | None = None
     ) -> None:
         """Send a JSON-RPC notification (no id)."""
         payload = {
@@ -948,7 +941,7 @@ class MCPStreamableHttpSession:
     def _request(
         self,
         method: str,
-        params: Optional[Dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
         *,
         timeout: float = 60.0,
     ) -> Any:
@@ -1005,7 +998,7 @@ class MCPStreamableHttpSession:
 
             try:
                 # Parse SSE events from the response body
-                current_event: Optional[str] = None
+                current_event: str | None = None
                 data_lines: list[str] = []
 
                 for line in resp.iter_lines():
@@ -1119,7 +1112,7 @@ class MCPStreamableHttpSession:
     #  Public API
     # ------------------------------------------------------------------ #
 
-    def list_tools(self) -> List[MCPToolInfo]:
+    def list_tools(self) -> list[MCPToolInfo]:
         with self._lock:
             result = self._run_with_reconnect(
                 lambda: self._request("tools/list", {}, timeout=30.0)
@@ -1127,7 +1120,7 @@ class MCPStreamableHttpSession:
         tools_raw = []
         if isinstance(result, dict):
             tools_raw = result.get("tools") or []
-        out: List[MCPToolInfo] = []
+        out: list[MCPToolInfo] = []
         for t in tools_raw:
             if not isinstance(t, dict):
                 continue
@@ -1150,7 +1143,7 @@ class MCPStreamableHttpSession:
     def call_tool(
         self,
         name: str,
-        arguments: Optional[Dict[str, Any]] = None,
+        arguments: dict[str, Any] | None = None,
         *,
         timeout: float = 120.0,
     ) -> str:
@@ -1164,7 +1157,7 @@ class MCPStreamableHttpSession:
             )
         return _format_tool_result(result)
 
-    def list_skills(self) -> List[MCPSkillInfo]:
+    def list_skills(self) -> list[MCPSkillInfo]:
         with self._lock:
             return self._run_with_reconnect(
                 lambda: _list_skills_via_request(self._request)
@@ -1173,7 +1166,7 @@ class MCPStreamableHttpSession:
     def call_skill(
         self,
         name: str,
-        arguments: Optional[Dict[str, Any]] = None,
+        arguments: dict[str, Any] | None = None,
         *,
         timeout: float = 120.0,
     ) -> str:
@@ -1192,7 +1185,7 @@ class MCPStreamableHttpSession:
         """
         # Send HTTP DELETE to terminate the session (Streamable HTTP spec)
         if self._session_id and self._client is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._client.delete(
                     self._url,
                     headers={
@@ -1200,14 +1193,10 @@ class MCPStreamableHttpSession:
                         "Accept": "application/json, text/event-stream",
                     },
                 )
-            except Exception:
-                pass
         self._close_flag.set()
         if self._client is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._client.close()
-            except Exception:
-                pass
             self._client = None
         self._ready = False
         with self._response_lock:
@@ -1221,7 +1210,7 @@ class MCPClientManager:
     """Process-wide session cache."""
 
     def __init__(self) -> None:
-        self._sessions: Dict[str, Any] = {}
+        self._sessions: dict[str, Any] = {}
         self._lock = threading.Lock()
 
     def _create_session(self, cfg: MCPServerConfig) -> Any:
@@ -1269,10 +1258,10 @@ class MCPClientManager:
         for s in sessions:
             s.close()
 
-    def list_servers_status(self, *, probe: bool = False) -> List[Dict[str, Any]]:
-        out: List[Dict[str, Any]] = []
+    def list_servers_status(self, *, probe: bool = False) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
         for cfg in list_server_configs():
-            row: Dict[str, Any] = {
+            row: dict[str, Any] = {
                 "id": cfg.server_id,
                 "enabled": cfg.enabled,
                 "transport": cfg.transport,
@@ -1321,7 +1310,7 @@ class MCPClientManager:
         return out
 
 
-_manager: Optional[MCPClientManager] = None
+_manager: MCPClientManager | None = None
 _manager_lock = threading.Lock()
 
 
@@ -1341,7 +1330,7 @@ def reset_mcp_manager() -> None:
             _manager = None
 
 
-def probe_mcp_server_config(cfg: MCPServerConfig) -> Dict[str, Any]:
+def probe_mcp_server_config(cfg: MCPServerConfig) -> dict[str, Any]:
     """Start a one-off session, list tools, then close (for Web UI test)."""
     if cfg.transport == "streamable-http":
         sess: Any = MCPStreamableHttpSession(cfg)

@@ -1,22 +1,21 @@
 """LLM + tool registry: OpenAI-style multi-turn tool loop."""
 from __future__ import annotations
 
-
 import asyncio
 import contextlib
-from datetime import datetime, timezone
 import json
 import logging
-from pathlib import Path
 import re
 import uuid
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from collections.abc import Sequence
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
 
 from seed.core import env_access as _ea
 from seed.core.chat_events import emit_chat_event, is_chat_cancelled
 from seed.core.llm_exec import LLMAPIExecutor, LLMError
 from seed.core.tool_runtime import ToolExecutor, ToolRegistry
-
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +33,7 @@ _COMPACT_BLOCK = re.compile(
 # Grouping of tool names into "failure domains". When a loop ends with a streak
 # of same-domain errors, the outer server loop can use this to switch strategy
 # instead of naively replaying "please continue".
-_FAILURE_DOMAIN_PREFIXES: Tuple[str, ...] = (
+_FAILURE_DOMAIN_PREFIXES: tuple[str, ...] = (
     "browser_",
     "bash",
     "file_",
@@ -42,7 +41,7 @@ _FAILURE_DOMAIN_PREFIXES: Tuple[str, ...] = (
 )
 
 
-def _classify_failure_domain(name: str) -> Optional[str]:
+def _classify_failure_domain(name: str) -> str | None:
     if not name:
         return None
     for p in _FAILURE_DOMAIN_PREFIXES:
@@ -71,23 +70,21 @@ def _is_tool_error_payload(payload: str) -> bool:
         return True
     if "execution error" in low:
         return True
-    if "cdp timeout" in low or "timeout calling" in low:
-        return True
-    return False
+    return bool("cdp timeout" in low or "timeout calling" in low)
 
 
 def _detect_failure_streak(
-    outcomes: List[Tuple[str, bool, str]],
+    outcomes: list[tuple[str, bool, str]],
     *,
     min_streak: int = 3,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Return info about a tail streak of same-domain errors, or ``None``.
 
     ``outcomes``: list of ``(tool_name, is_error, payload_excerpt)`` in call order.
     """
     if not outcomes:
         return None
-    tail: List[Tuple[str, str]] = []
+    tail: list[tuple[str, str]] = []
     for name, is_err, msg in reversed(outcomes):
         if is_err:
             tail.append((name, msg))
@@ -114,7 +111,7 @@ def _detect_failure_streak(
 
 
 
-def _consecutive_error_tail_count(outcomes: List[Tuple[str, bool, str]]) -> int:
+def _consecutive_error_tail_count(outcomes: list[tuple[str, bool, str]]) -> int:
     n = 0
     for _name, is_err, _msg in reversed(outcomes):
         if is_err:
@@ -125,10 +122,10 @@ def _consecutive_error_tail_count(outcomes: List[Tuple[str, bool, str]]) -> int:
 
 
 def _last_consecutive_error_block(
-    outcomes: List[Tuple[str, bool, str]], k: int
-) -> List[Tuple[str, str]]:
+    outcomes: list[tuple[str, bool, str]], k: int
+) -> list[tuple[str, str]]:
     """Most recent ``k`` outcomes among the trailing error run (newest last)."""
-    buf: List[Tuple[str, str]] = []
+    buf: list[tuple[str, str]] = []
     for name, is_err, msg in reversed(outcomes):
         if not is_err:
             break
@@ -139,7 +136,7 @@ def _last_consecutive_error_block(
     return buf
 
 
-def _format_tool_error_streak_nudge(block: List[Tuple[str, str]]) -> str:
+def _format_tool_error_streak_nudge(block: list[tuple[str, str]]) -> str:
     lines = [
         "[CodeAgent] 已连续多次工具调用返回错误。请阅读下列摘要，**换一种策略**"
         "（换工具、换参数、或先排查环境），不要重复同一失败路径。",
@@ -152,8 +149,8 @@ def _format_tool_error_streak_nudge(block: List[Tuple[str, str]]) -> str:
 
 
 def format_tool_segment_summary(
-    tools_used: List[str],
-    tool_trace: List[Dict[str, str]],
+    tools_used: list[str],
+    tool_trace: list[dict[str, str]],
     *,
     max_trace: int = 8,
 ) -> str:
@@ -175,11 +172,11 @@ DEFAULT_SYSTEM = """你是 CodeAgent：谨慎的编程与系统助手（此为�
 def registry_to_openai_tools(
     registry: ToolRegistry,
     *,
-    include_names: Optional[Sequence[str]] = None,
-    exclude_prefixes: Optional[Sequence[str]] = None,
-) -> List[Dict[str, Any]]:
+    include_names: Sequence[str] | None = None,
+    exclude_prefixes: Sequence[str] | None = None,
+) -> list[dict[str, Any]]:
     """Build Chat Completions ``tools`` payload from a ``ToolRegistry``."""
-    tools: List[Dict[str, Any]] = []
+    tools: list[dict[str, Any]] = []
     include_set = {n for n in (include_names or []) if n}
     # Stable ordering matters for cache-prefix reuse (e.g. DeepSeek KV cache).
     # Sort by tool name so plugin load order does not perturb the tools schema.
@@ -190,8 +187,8 @@ def registry_to_openai_tools(
             tool.name.startswith(p) for p in exclude_prefixes if p
         ):
             continue
-        props: Dict[str, Any] = {}
-        required: List[str] = []
+        props: dict[str, Any] = {}
+        required: list[str] = []
         for pname, pdef in (tool.parameters or {}).items():
             props[pname] = {
                 "type": pdef.get("type", "string"),
@@ -405,10 +402,7 @@ def _is_bare_chain_of_thought(text: str) -> bool:
     # while still opening with "Let me analyze" / "我需要" / "The user wants".
     if len(body) > 600:
         return True
-    for rx in _BARE_COT_STRUCTURE_MARKERS:
-        if rx.search(body[:2000]):
-            return True
-    return False
+    return any(rx.search(body[:2000]) for rx in _BARE_COT_STRUCTURE_MARKERS)
 
 
 def scrub_bare_cot_from_assistant_text(text: str) -> str:
@@ -427,7 +421,7 @@ def scrub_bare_cot_from_assistant_text(text: str) -> str:
 
 
 
-def _clean_invalid_tool_call_arguments(messages: List[Dict[str, Any]]) -> None:
+def _clean_invalid_tool_call_arguments(messages: list[dict[str, Any]]) -> None:
     """In-place: strip tool_calls whose ``function.arguments`` is not valid JSON.
 
     Historical self-heal for sessions that were saved *before* llm_exec started
@@ -455,8 +449,8 @@ def _clean_invalid_tool_call_arguments(messages: List[Dict[str, Any]]) -> None:
         raw_tc = m.get("tool_calls")
         if not raw_tc or not isinstance(raw_tc, list):
             continue
-        kept: List[Dict[str, Any]] = []
-        dropped_ids: List[str] = []
+        kept: list[dict[str, Any]] = []
+        dropped_ids: list[str] = []
         for tc in raw_tc:
             if not isinstance(tc, dict):
                 continue
@@ -490,7 +484,7 @@ def _clean_invalid_tool_call_arguments(messages: List[Dict[str, Any]]) -> None:
                     m["_invalid_tc_drop_turn"] = True
 
 
-def _sweep_empty_invalid_tc_turns(messages: List[Dict[str, Any]]) -> None:
+def _sweep_empty_invalid_tc_turns(messages: list[dict[str, Any]]) -> None:
     """In-place: remove assistant turns tagged by ``_clean_invalid_tool_call_arguments``
     that have no text content left (only had malformed tool_calls)."""
     if not messages:
@@ -507,7 +501,7 @@ def _sweep_empty_invalid_tc_turns(messages: List[Dict[str, Any]]) -> None:
         i += 1
 
 
-def _clean_orphaned_tool_calls(messages: List[Dict[str, Any]]) -> None:
+def _clean_orphaned_tool_calls(messages: list[dict[str, Any]]) -> None:
     """In-place: remove assistant tool_calls that lack matching tool responses.
 
     When the tool loop is interrupted mid-execution (crash, disconnect, restart),
@@ -578,7 +572,7 @@ def _clean_orphaned_tool_calls(messages: List[Dict[str, Any]]) -> None:
         i -= 1
 
 
-def _clean_orphaned_tool_results(messages: List[Dict[str, Any]]) -> None:
+def _clean_orphaned_tool_results(messages: list[dict[str, Any]]) -> None:
     """In-place: remove ``tool`` messages that don't answer the assistant right above.
 
     A ``tool`` message is only valid inside a contiguous tool block that
@@ -646,7 +640,7 @@ _EPHEMERAL_MESSAGE_KEYS = (
 )
 
 
-def _is_auto_continue_nudge_message(message: Dict[str, Any]) -> bool:
+def _is_auto_continue_nudge_message(message: dict[str, Any]) -> bool:
     if message.get("_auto_continue_nudge"):
         return True
     if message.get("role") != "user":
@@ -657,7 +651,7 @@ def _is_auto_continue_nudge_message(message: Dict[str, Any]) -> bool:
     return any(content.startswith(prefix) for prefix in _AUTO_CONTINUE_NUDGE_PREFIXES)
 
 
-def _user_round_indices(body: List[Dict[str, Any]]) -> List[int]:
+def _user_round_indices(body: list[dict[str, Any]]) -> list[int]:
     """User-started blocks, excluding auto-continue nudge injections."""
     return [
         i
@@ -668,7 +662,7 @@ def _user_round_indices(body: List[Dict[str, Any]]) -> List[int]:
     ]
 
 
-def strip_ephemeral_message_fields(messages: List[Dict[str, Any]]) -> None:
+def strip_ephemeral_message_fields(messages: list[dict[str, Any]]) -> None:
     """Remove in-memory-only metadata before LLM/tool persistence."""
     for message in messages:
         if not isinstance(message, dict):
@@ -678,7 +672,7 @@ def strip_ephemeral_message_fields(messages: List[Dict[str, Any]]) -> None:
 
 
 def _compact_boundary_message_index(
-    full_messages: List[Dict[str, Any]],
+    full_messages: list[dict[str, Any]],
     idx: int,
 ) -> int:
     """Move a compact boundary off a ``tool`` message.
@@ -703,9 +697,9 @@ def _compact_identity_matches(message: Any, identity: Any) -> bool:
 
 
 def _find_message_index_by_identity(
-    full_messages: List[Dict[str, Any]],
+    full_messages: list[dict[str, Any]],
     identity: Any,
-) -> Optional[int]:
+) -> int | None:
     """Most recent persisted message matching a compact boundary identity."""
     if not identity:
         return None
@@ -716,8 +710,8 @@ def _find_message_index_by_identity(
 
 
 def persist_compact_summary(
-    full_messages: List[Dict[str, Any]],
-    compact_result: Optional[Dict[str, Any]],
+    full_messages: list[dict[str, Any]],
+    compact_result: dict[str, Any] | None,
 ) -> bool:
     """Write compact summary onto the correct message in persisted history.
 
@@ -735,11 +729,11 @@ def persist_compact_summary(
     identity = compact_result.get("boundary_identity")
     raw_idx = compact_result.get("boundary_source_idx", compact_result.get("boundary_idx"))
     try:
-        idx: Optional[int] = int(raw_idx)
+        idx: int | None = int(raw_idx)
     except (TypeError, ValueError):
         idx = None
 
-    target: Optional[int] = None
+    target: int | None = None
     if identity is not None:
         if (
             idx is not None
@@ -769,11 +763,11 @@ def persist_compact_summary(
 
 
 def build_api_projection_messages(
-    full_messages: List[Dict[str, Any]],
+    full_messages: list[dict[str, Any]],
     *,
-    skills_suffix: Optional[str] = None,
-    cursor: Optional[Dict[str, Any]] = None,
-) -> List[Dict[str, Any]]:
+    skills_suffix: str | None = None,
+    cursor: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     """
     Deep-copy ``full_messages`` and apply in-memory-only shaping for the LLM:
     optional skills suffix on ``system``.
@@ -803,13 +797,9 @@ def build_api_projection_messages(
     _cursor_mode = _cursor.get("mode", "tail")
     if _cursor_mode == "head":
         from_idx = int(_cursor.get("from_idx", 0))
-        if from_idx > 0 and from_idx < len(api):
-            has_sys = bool(api and api[0].get("role") == "system")
-            if has_sys and from_idx > 0:
-                # 保留 system，从 from_idx 开始取消息
-                api = [api[0]] + api[from_idx:]
-            else:
-                api = api[from_idx:]
+        if 0 < from_idx < len(api):
+            # 保留 system，从 from_idx 开始取消息
+            api = [api[0]] + api[from_idx:] if api[0].get("role") == "system" else api[from_idx:]
         # head 模式下跳过链式摘要重建（用户想从该点重新开始）
     elif _cursor_mode == "tail":
         # ── 链式摘要重建：扫描 _compact_summary，取最晚一条 ──
@@ -821,28 +811,33 @@ def build_api_projection_messages(
                 _last_bound_idx = i
                 _last_summary = cs.strip()
 
-        if _last_bound_idx is not None and _last_summary and _last_bound_idx > 0:
-            if api and api[0].get("role") == "system":
-                sys_msg = api[0]
-                base = strip_compact_block_from_system(str(sys_msg.get("content") or ""))
-                block = (
-                    "\n\n<<<SEED_COMPACT>>>\n"
-                    "## Earlier conversation (compressed)\n"
-                    f"{_last_summary}\n"
-                    "<<<END_SEED_COMPACT>>>\n"
-                )
-                sys_msg["content"] = base + block
-                # 保留 system + 边界消息及之后的所有消息
-                api = [sys_msg] + api[_last_bound_idx:]
-                # 边界消息可能是 tool（切点紧跟工具结果，例如 mid-loop 注入 user
-                # 消息后压缩）：其所属 assistant 已被摘要吞掉 → 开头成了无主 tool，
-                # 严格 provider（DeepSeek）直接 400。丢掉这些无主 tool 结果。
-                while (
-                    len(api) > 1
-                    and isinstance(api[1], dict)
-                    and api[1].get("role") == "tool"
-                ):
-                    api.pop(1)
+        if (
+            _last_bound_idx is not None
+            and _last_summary
+            and _last_bound_idx > 0
+            and api
+            and api[0].get("role") == "system"
+        ):
+            sys_msg = api[0]
+            base = strip_compact_block_from_system(str(sys_msg.get("content") or ""))
+            block = (
+                "\n\n<<<SEED_COMPACT>>>\n"
+                "## Earlier conversation (compressed)\n"
+                f"{_last_summary}\n"
+                "<<<END_SEED_COMPACT>>>\n"
+            )
+            sys_msg["content"] = base + block
+            # 保留 system + 边界消息及之后的所有消息
+            api = [sys_msg] + api[_last_bound_idx:]
+            # 边界消息可能是 tool（切点紧跟工具结果，例如 mid-loop 注入 user
+            # 消息后压缩）：其所属 assistant 已被摘要吞掉 → 开头成了无主 tool，
+            # 严格 provider（DeepSeek）直接 400。丢掉这些无主 tool 结果。
+            while (
+                len(api) > 1
+                and isinstance(api[1], dict)
+                and api[1].get("role") == "tool"
+            ):
+                api.pop(1)
 
     if skills_suffix and api and api[0].get("role") == "system":
         api[0]["content"] = str(api[0].get("content") or "").rstrip() + skills_suffix
@@ -885,9 +880,9 @@ def _message_tail_identity(message: Any) -> tuple:
 
 
 def trim_already_persisted_tail(
-    persisted_messages: List[Dict[str, Any]],
-    candidates: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
+    persisted_messages: list[dict[str, Any]],
+    candidates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     """Drop the leading part of ``candidates`` that already sits at the end of ``persisted_messages``.
 
     Mid-loop compact rebuilds the projection as ``[system] + recent`` and
@@ -913,10 +908,10 @@ def trim_already_persisted_tail(
 
 
 def merge_llm_tail_into_full(
-    full_messages: List[Dict[str, Any]],
-    api_messages: List[Dict[str, Any]],
+    full_messages: list[dict[str, Any]],
+    api_messages: list[dict[str, Any]],
     n_before_llm: int,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Append messages produced during ``run_llm_tool_loop`` (``api_messages[n_before_llm:]``) onto ``full_messages``."""
     if n_before_llm < 0:
         n_before_llm = 0
@@ -934,13 +929,10 @@ def merge_llm_tail_into_full(
         for _i, _m in enumerate(api_messages):
             if isinstance(_m, dict) and _m.get("role") == "user":
                 last_user_idx = _i
-        if last_user_idx >= 0:
-            n_before_llm = last_user_idx + 1
-        else:
-            # 安全单元切分后（单 user 轮内切分），投影里可能已经没有 user 消息
-            # （用户原文被 pin 进 system 的 compact block）。跳过 system，
-            # 由下方 trim_already_persisted_tail 按消息身份去重。
-            n_before_llm = 1
+        # 安全单元切分后（单 user 轮内切分），投影里可能已经没有 user 消息
+        # （用户原文被 pin 进 system 的 compact block）。此时跳过 system（=1），
+        # 由下方 trim_already_persisted_tail 按消息身份去重。
+        n_before_llm = last_user_idx + 1 if last_user_idx >= 0 else 1
     tail = [
         message
         for message in api_messages[n_before_llm:]
@@ -978,9 +970,9 @@ def merge_llm_tail_into_full(
 
 
 def trim_messages_by_user_rounds(
-    messages: List[Dict[str, Any]],
+    messages: list[dict[str, Any]],
     max_user_rounds: int,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """
     Keep the system message (if present) and the last N user-started conversation blocks.
     Prevents unbounded growth of `messages` when tool outputs are large.
@@ -1040,10 +1032,10 @@ def _context_compact_adaptive_keep_enabled() -> bool:
 
 
 def _api_prompt_tokens(
-    messages: List[Dict[str, Any]],
+    messages: list[dict[str, Any]],
     *,
-    api_prompt_tokens: Optional[int] = None,
-    meta: Optional[Dict[str, Any]] = None,
+    api_prompt_tokens: int | None = None,
+    meta: dict[str, Any] | None = None,
 ) -> int:
     """LLM API ``usage.prompt_tokens`` only — no local message estimation."""
     _ = messages  # signature kept for call-site clarity
@@ -1060,9 +1052,9 @@ def _api_prompt_tokens(
 
 def resolve_compact_trigger_tokens(
     *,
-    persisted: Optional[Dict[str, Any]] = None,
-    loop_meta: Optional[Dict[str, Any]] = None,
-    api_prompt_tokens: Optional[int] = None,
+    persisted: dict[str, Any] | None = None,
+    loop_meta: dict[str, Any] | None = None,
+    api_prompt_tokens: int | None = None,
 ) -> int:
     """Best-effort compact trigger size from API usage (never local estimation).
 
@@ -1070,7 +1062,7 @@ def resolve_compact_trigger_tokens(
     ``context_usage`` (``peak_prompt_tokens`` / ``prompt_tokens``), and the
     in-flight ``loop_meta.peak_prompt_tokens``.
     """
-    candidates: List[int] = []
+    candidates: list[int] = []
     if api_prompt_tokens is not None:
         try:
             pt = int(api_prompt_tokens)
@@ -1090,7 +1082,7 @@ def resolve_compact_trigger_tokens(
     return max(candidates) if candidates else 0
 
 
-def _record_peak_prompt_tokens(loop_meta: Dict[str, Any], meta: Optional[Dict[str, Any]]) -> None:
+def _record_peak_prompt_tokens(loop_meta: dict[str, Any], meta: dict[str, Any] | None) -> None:
     if not isinstance(meta, dict):
         return
     usage = meta.get("usage")
@@ -1104,7 +1096,7 @@ def _record_peak_prompt_tokens(loop_meta: Dict[str, Any], meta: Optional[Dict[st
 
 
 # Runtime override for compact min tokens (set via API, not persisted)
-_compact_min_tokens_override: Optional[int] = None
+_compact_min_tokens_override: int | None = None
 
 def set_compact_min_tokens(val: int) -> None:
     """Set runtime override for compact min tokens (0 = disable)."""
@@ -1125,7 +1117,7 @@ def _get_compact_min_tokens() -> int:
 
 
 # Known model context windows (beyond MiniMax catalog)
-_KNOWN_CONTEXT_WINDOWS: Dict[str, int] = {
+_KNOWN_CONTEXT_WINDOWS: dict[str, int] = {
     "deepseek": 128_000,
     "gpt-4": 128_000,
     "gpt-3.5": 16_000,
@@ -1141,7 +1133,7 @@ _KNOWN_CONTEXT_WINDOWS: Dict[str, int] = {
 }
 
 
-def _resolve_context_limit(model_name: Optional[str] = None) -> int:
+def _resolve_context_limit(model_name: str | None = None) -> int:
     """Resolve the model's context window limit in tokens.
 
     Priority:
@@ -1186,9 +1178,9 @@ def _resolve_context_limit(model_name: Optional[str] = None) -> int:
 
 
 def estimate_context_usage(
-    messages: List[Dict[str, Any]],
-    model_name: Optional[str] = None,
-) -> Dict[str, int]:
+    messages: list[dict[str, Any]],
+    model_name: str | None = None,
+) -> dict[str, int]:
     """Context usage metadata for Web UI (prompt_tokens filled only from API)."""
     context_limit = _resolve_context_limit(model_name)
     return {
@@ -1200,12 +1192,12 @@ def estimate_context_usage(
 
 
 def build_context_usage_snapshot(
-    messages: List[Dict[str, Any]],
-    meta: Optional[Dict[str, Any]] = None,
-    model_name: Optional[str] = None,
-) -> Dict[str, Any]:
+    messages: list[dict[str, Any]],
+    meta: dict[str, Any] | None = None,
+    model_name: str | None = None,
+) -> dict[str, Any]:
     """Context bar for Web UI — API ``usage.prompt_tokens`` only."""
-    snap: Dict[str, Any] = dict(estimate_context_usage(messages, model_name=model_name))
+    snap: dict[str, Any] = dict(estimate_context_usage(messages, model_name=model_name))
     pt = _api_prompt_tokens(messages, meta=meta)
     if pt > 0:
         snap["prompt_tokens"] = pt
@@ -1218,18 +1210,18 @@ def build_context_usage_snapshot(
 
 
 def build_context_usage_from_run(
-    messages: List[Dict[str, Any]],
+    messages: list[dict[str, Any]],
     *,
-    loop_meta: Optional[Dict[str, Any]] = None,
-    last_meta: Optional[Dict[str, Any]] = None,
-    model_name: Optional[str] = None,
-) -> Dict[str, Any]:
+    loop_meta: dict[str, Any] | None = None,
+    last_meta: dict[str, Any] | None = None,
+    model_name: str | None = None,
+) -> dict[str, Any]:
     """Context snapshot for persistence — always prefer ``peak_prompt_tokens`` from the run."""
     peak = 0
     if isinstance(loop_meta, dict):
         peak = int(loop_meta.get("peak_prompt_tokens") or 0)
-    meta_for_snap: Optional[Dict[str, Any]] = None
-    usage: Dict[str, Any] = {}
+    meta_for_snap: dict[str, Any] | None = None
+    usage: dict[str, Any] = {}
     if isinstance(last_meta, dict) and isinstance(last_meta.get("usage"), dict):
         usage.update(last_meta["usage"])
     if peak > 0:
@@ -1247,8 +1239,8 @@ def build_context_usage_from_run(
 
 
 def apply_context_usage_metadata(
-    metadata: Dict[str, Any],
-    snap: Dict[str, Any],
+    metadata: dict[str, Any],
+    snap: dict[str, Any],
     *,
     updated_at: str = "",
 ) -> None:
@@ -1268,10 +1260,10 @@ def apply_context_usage_metadata(
         metadata["context_usage"]["source"] = snap["source"]
 
 
-def _format_transcript_for_summary(chunks: List[Dict[str, Any]], max_chars: int) -> str:
+def _format_transcript_for_summary(chunks: list[dict[str, Any]], max_chars: int) -> str:
     from seed.core.llm_exec import msg_text_to_str
 
-    lines: List[str] = []
+    lines: list[str] = []
     for m in chunks:
         role = m.get("role", "?")
         content = m.get("content")
@@ -1302,7 +1294,7 @@ def _get_compact_recent_max_chars() -> int:
         return 120000
 
 
-def _messages_visible_chars(messages: List[Dict[str, Any]]) -> int:
+def _messages_visible_chars(messages: list[dict[str, Any]]) -> int:
     from seed.core.llm_exec import msg_text_to_str
 
     total = 0
@@ -1320,7 +1312,7 @@ def _messages_visible_chars(messages: List[Dict[str, Any]]) -> int:
 
 
 def _compact_recent_message_for_projection(
-    message: Dict[str, Any],
+    message: dict[str, Any],
     *,
     max_content_chars: int,
 ) -> bool:
@@ -1356,10 +1348,10 @@ def _compact_recent_message_for_projection(
 
 
 def _compact_recent_tail_for_projection(
-    recent: List[Dict[str, Any]],
+    recent: list[dict[str, Any]],
     *,
     max_chars: int,
-) -> Dict[str, int]:
+) -> dict[str, int]:
     """Apply role-prioritized recent-tail shrinking to projection messages."""
     before = _messages_visible_chars(recent)
     if max_chars <= 0 or before <= max_chars:
@@ -1370,8 +1362,8 @@ def _compact_recent_tail_for_projection(
         if isinstance(message, dict) and message.get("role") == "user":
             latest_user_idx = i
 
-    def _indices_for_role(role: str, *, include_latest_user: bool = True) -> List[int]:
-        idxs: List[int] = []
+    def _indices_for_role(role: str, *, include_latest_user: bool = True) -> list[int]:
+        idxs: list[int] = []
         for i, message in enumerate(recent):
             if not isinstance(message, dict) or message.get("role") != role:
                 continue
@@ -1464,7 +1456,7 @@ def _compact_summarizer_system_prompt(sum_max_tok: int) -> str:
     return _default_compact_summarizer_system_prompt(sum_max_tok)
 
 
-def _recent_tool_char_ratio(messages: List[Dict[str, Any]]) -> float:
+def _recent_tool_char_ratio(messages: list[dict[str, Any]]) -> float:
     from seed.core.llm_exec import msg_text_to_str
 
     total = 0
@@ -1496,7 +1488,7 @@ def effective_keep_user_rounds(
 ) -> tuple[int, str]:
     """Rule-based keep adjustment (never LLM). Returns ``(keep, reason)``."""
     keep = max(1, int(default_keep))
-    reasons: List[str] = []
+    reasons: list[str] = []
     if not _context_compact_adaptive_keep_enabled():
         return keep, ""
     if trigger_tokens >= int(min_tokens * 1.5):
@@ -1521,9 +1513,9 @@ def effective_keep_user_rounds(
 _COMPACT_UNIT_START_ROLES = ("user", "assistant")
 
 
-def _split_compact_units(body: List[Dict[str, Any]]) -> List[int]:
+def _split_compact_units(body: list[dict[str, Any]]) -> list[int]:
     """Return the start indices of safe compaction units in ``body``."""
-    starts: List[int] = []
+    starts: list[int] = []
     for i, m in enumerate(body):
         if not isinstance(m, dict):
             continue
@@ -1533,7 +1525,7 @@ def _split_compact_units(body: List[Dict[str, Any]]) -> List[int]:
     return starts
 
 
-def _compact_est_tokens(messages: List[Dict[str, Any]]) -> int:
+def _compact_est_tokens(messages: list[dict[str, Any]]) -> int:
     """Cheap local token estimate (chars/3) for budgeting a projection slice."""
     chars = _messages_visible_chars(messages)
     return max(1, int(chars / 3))
@@ -1541,7 +1533,7 @@ def _compact_est_tokens(messages: List[Dict[str, Any]]) -> int:
 
 def _compact_tier_and_budget(
     cur_tokens: int,
-    model_name: Optional[str] = None,
+    model_name: str | None = None,
 ) -> tuple[str, int]:
     """Tiered recent-token budget: normal / force (>=85%) / emergency (>=95%).
 
@@ -1581,9 +1573,9 @@ def _compact_tier_and_budget(
 
 
 def _compact_select_cut(
-    body: List[Dict[str, Any]],
+    body: list[dict[str, Any]],
     *,
-    user_idx: List[int],
+    user_idx: list[int],
     effective_keep: int,
     budget_tokens: int,
 ) -> tuple[int, int, int, str]:
@@ -1618,7 +1610,7 @@ def _compact_select_cut(
     return starts[unit_cut], unit_cut, len(starts), reason
 
 
-def _compact_pinned_user_text(old: List[Dict[str, Any]], *, max_chars: int = 16000) -> str:
+def _compact_pinned_user_text(old: list[dict[str, Any]], *, max_chars: int = 16000) -> str:
     """Verbatim text of the most recent real user instruction inside ``old``.
 
     User intent protection: even when a user round is cut away by the budget,
@@ -1641,7 +1633,7 @@ def _compact_pinned_user_text(old: List[Dict[str, Any]], *, max_chars: int = 160
 
 def _coalesce_llm_visible_text(
     content: str,
-    meta: Optional[Dict[str, Any]],
+    meta: dict[str, Any] | None,
     *,
     max_chars: int = 12000,
 ) -> str:
@@ -1731,13 +1723,13 @@ def default_system_prompt() -> str:
 
 
 def maybe_compact_context_messages(
-    messages: List[Dict[str, Any]],
+    messages: list[dict[str, Any]],
     llm: LLMAPIExecutor,
     *,
-    api_prompt_tokens: Optional[int] = None,
-    persisted_context_usage: Optional[Dict[str, Any]] = None,
-    loop_meta: Optional[Dict[str, Any]] = None,
-) -> Optional[Dict[str, Any]]:
+    api_prompt_tokens: int | None = None,
+    persisted_context_usage: dict[str, Any] | None = None,
+    loop_meta: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
     """
     If enabled and the message tail (excluding system) exceeds a token threshold,
     summarize older turns into the system prompt and drop older raw messages —
@@ -1817,10 +1809,7 @@ def maybe_compact_context_messages(
     if cur_tokens < min_tokens:
         return None
 
-    if len(user_idx) <= keep_rounds:
-        base_keep = max(1, len(user_idx) - 1)
-    else:
-        base_keep = keep_rounds
+    base_keep = max(1, len(user_idx) - 1) if len(user_idx) <= keep_rounds else keep_rounds
 
     recent_preview = body[user_idx[len(user_idx) - base_keep] :] if user_idx else body
     tool_ratio = _recent_tool_char_ratio(recent_preview)
@@ -1881,7 +1870,7 @@ def maybe_compact_context_messages(
 
     sum_max_tok = _get_compact_summarizer_max_tokens()
 
-    sum_messages: List[Dict[str, Any]] = [
+    sum_messages: list[dict[str, Any]] = [
         {
             "role": "system",
             "content": _compact_summarizer_system_prompt(sum_max_tok),
@@ -2023,11 +2012,11 @@ def maybe_compact_context_messages(
 
 
 def try_mid_loop_compact_if_needed(
-    messages: List[Dict[str, Any]],
+    messages: list[dict[str, Any]],
     llm: LLMAPIExecutor,
     *,
-    loop_meta: Dict[str, Any],
-) -> Optional[Dict[str, Any]]:
+    loop_meta: dict[str, Any],
+) -> dict[str, Any] | None:
     """Compact during a tool loop when peak prompt tokens exceed the threshold."""
     if not _context_compact_mid_loop_enabled():
         return None
@@ -2060,22 +2049,22 @@ def _truncate_tool_output(text: str, *, tool_name: str = "tool") -> str:
 
 def _stream_llm_round(
     llm: LLMAPIExecutor,
-    messages: List[Dict[str, Any]],
-    tool_schema: Optional[List[Dict[str, Any]]],
-    on_text_delta: Optional[Callable[[str], None]],
-    on_reasoning_delta: Optional[Callable[[str], None]],
+    messages: list[dict[str, Any]],
+    tool_schema: list[dict[str, Any]] | None,
+    on_text_delta: Callable[[str], None] | None,
+    on_reasoning_delta: Callable[[str], None] | None,
     *,
-    enable_thinking: Optional[bool] = None,
-    reasoning_effort: Optional[str] = None,
-) -> Tuple[str, List[Dict[str, Any]], Dict[str, Any]]:
+    enable_thinking: bool | None = None,
+    reasoning_effort: str | None = None,
+) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
     """Run one LLM round with per-token streaming (called in a thread).
 
     ``on_text_delta`` receives the **cumulative** text (full round text so far)
     so the frontend can compute the delta internally.
     """
     full_text = ""
-    tool_calls: List[Dict[str, Any]] = []
-    metadata: Dict[str, Any] = {}
+    tool_calls: list[dict[str, Any]] = []
+    metadata: dict[str, Any] = {}
 
     for event in llm.generate_stream(
         messages,
@@ -2090,17 +2079,13 @@ def _stream_llm_round(
             text = event.get("text", "")
             full_text += text
             if on_text_delta:
-                try:
+                with contextlib.suppress(Exception):
                     on_text_delta(full_text)
-                except Exception:
-                    pass
         elif et == "reasoning_delta":
             text = event.get("text", "")
             if on_reasoning_delta:
-                try:
+                with contextlib.suppress(Exception):
                     on_reasoning_delta(text)
-                except Exception:
-                    pass
         elif et == "done":
             tool_calls = event.get("tool_calls") or []
             metadata = event.get("metadata", {})
@@ -2117,11 +2102,11 @@ def _stream_llm_round(
 
 
 def _emit_context_usage_snapshot(
-    messages: List[Dict[str, Any]],
-    meta: Optional[Dict[str, Any]] = None,
-    model_name: Optional[str] = None,
+    messages: list[dict[str, Any]],
+    meta: dict[str, Any] | None = None,
+    model_name: str | None = None,
     *,
-    loop_meta: Optional[Dict[str, Any]] = None,
+    loop_meta: dict[str, Any] | None = None,
 ) -> None:
     """Push in-flight context size to Web UI (tool-loop rounds)."""
     try:
@@ -2139,7 +2124,7 @@ def _emit_context_usage_snapshot(
 async def _execute_tool_with_cancel(
     executor: ToolExecutor,
     tool_name: str,
-    args_obj: Dict[str, Any],
+    args_obj: dict[str, Any],
 ) -> str:
     """Run one tool, polling cancel so stop requests are not blocked until tool returns."""
     if is_chat_cancelled():
@@ -2171,26 +2156,26 @@ async def run_llm_tool_loop(
     llm: LLMAPIExecutor,
     executor: ToolExecutor,
     *,
-    messages: List[Dict[str, Any]],
+    messages: list[dict[str, Any]],
     registry: ToolRegistry,
     max_tool_rounds: int = 16,
-    on_round_persist: Optional[Callable[[List[Dict[str, str]], List[str]], None]] = None,
-    on_text_delta: Optional[Callable[[str], None]] = None,
-    on_reasoning_delta: Optional[Callable[[str], None]] = None,
-    on_check_pending_messages: Optional[Callable[[], List[Dict[str, Any]]]] = None,
-    on_compact: Optional[Callable[[Optional[Dict[str, Any]]], None]] = None,
-    enable_thinking: Optional[bool] = None,
-    reasoning_effort: Optional[str] = None,
-) -> Tuple[str, Dict[str, Any], List[str], List[Dict[str, str]], Dict[str, Any]]:
-    tools_used: List[str] = []
-    tool_trace: List[Dict[str, str]] = []
-    loop_meta: Dict[str, Any] = {"rounds": 0, "stopped_reason": None}
-    _model_name: Optional[str] = getattr(llm, "model", None)
+    on_round_persist: Callable[[list[dict[str, str]], list[str]], None] | None = None,
+    on_text_delta: Callable[[str], None] | None = None,
+    on_reasoning_delta: Callable[[str], None] | None = None,
+    on_check_pending_messages: Callable[[], list[dict[str, Any]]] | None = None,
+    on_compact: Callable[[dict[str, Any] | None], None] | None = None,
+    enable_thinking: bool | None = None,
+    reasoning_effort: str | None = None,
+) -> tuple[str, dict[str, Any], list[str], list[dict[str, str]], dict[str, Any]]:
+    tools_used: list[str] = []
+    tool_trace: list[dict[str, str]] = []
+    loop_meta: dict[str, Any] = {"rounds": 0, "stopped_reason": None}
+    _model_name: str | None = getattr(llm, "model", None)
 
     oai_tools = registry_to_openai_tools(registry)
     tool_schema = oai_tools if oai_tools else None
 
-    last_meta: Dict[str, Any] = {}
+    last_meta: dict[str, Any] = {}
 
     try:
         for round_i in range(max(1, int(max_tool_rounds))):
@@ -2289,7 +2274,7 @@ async def run_llm_tool_loop(
             except Exception:
                 logger.debug("trace llm_response failed", exc_info=True)
 
-            assistant_msg: Dict[str, Any] = {"role": "assistant", "content": content}
+            assistant_msg: dict[str, Any] = {"role": "assistant", "content": content}
             rc = last_meta.get("reasoning_content")
             if rc is not None:
                 assistant_msg["reasoning_content"] = rc
@@ -2314,10 +2299,8 @@ async def run_llm_tool_loop(
                     messages, last_meta, model_name=_model_name, loop_meta=loop_meta
                 )
                 if on_round_persist:
-                    try:
+                    with contextlib.suppress(Exception):
                         on_round_persist(list(tool_trace), list(tools_used))
-                    except Exception:
-                        pass
                 loop_meta["stopped_reason"] = "no_tool_calls"
                 return content, last_meta, tools_used, tool_trace, loop_meta
 
@@ -2343,7 +2326,7 @@ async def run_llm_tool_loop(
                     raw_args = json.dumps(raw_args or {}, ensure_ascii=False)
                 tid = str(tc.get("id") or "")
                 tools_used.append(name)
-                row: Dict[str, str] = {"name": name, "arguments": raw_args}
+                row: dict[str, str] = {"name": name, "arguments": raw_args}
                 tool_trace.append(row)
 
                 event_id = str(uuid.uuid4())
@@ -2432,10 +2415,8 @@ async def run_llm_tool_loop(
                 )
 
                 if on_round_persist:
-                    try:
+                    with contextlib.suppress(Exception):
                         on_round_persist(list(tool_trace), list(tools_used))
-                    except Exception:
-                        pass
 
                 if loop_meta.get("stopped_reason") == "cancelled":
                     reply = ""
@@ -2449,10 +2430,8 @@ async def run_llm_tool_loop(
         loop_meta["stopped_reason"] = "max_tool_rounds"
         reply = ""
         if on_round_persist:
-            try:
+            with contextlib.suppress(Exception):
                 on_round_persist(list(tool_trace), list(tools_used))
-            except Exception:
-                pass
         for m in reversed(messages):
             if isinstance(m, dict) and m.get("role") == "assistant":
                 c = m.get("content")
@@ -2532,7 +2511,7 @@ def strip_inline_tool_markup_from_assistant_text(text: str) -> str:
     return t
 
 
-def parse_inline_qwen_tool_calls(text: str) -> List[Dict[str, Any]]:
+def parse_inline_qwen_tool_calls(text: str) -> list[dict[str, Any]]:
     """
     Parse tool calls that some models emit inside plain text, e.g.:
 
@@ -2546,10 +2525,10 @@ def parse_inline_qwen_tool_calls(text: str) -> List[Dict[str, Any]]:
     """
     if not text or not re.search(r"<\s*function\s*=", text, re.IGNORECASE):
         return []
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for m in _FUNCTION_BLOCK_RE.finditer(text):
         name, inner = m.group(1), m.group(2)
-        args: Dict[str, str] = {}
+        args: dict[str, str] = {}
         for pm in _PARAMETER_RE.finditer(inner):
             k, v = pm.group(1), pm.group(2).strip()
             args[k] = v
@@ -2568,14 +2547,14 @@ def parse_inline_qwen_tool_calls(text: str) -> List[Dict[str, Any]]:
     return out
 
 
-def parse_inline_json_tool_calls(text: str) -> Tuple[List[Dict[str, Any]], List[str]]:
+def parse_inline_json_tool_calls(text: str) -> tuple[list[dict[str, Any]], list[str]]:
     """
     Parse ```json ... ``` blocks that look like
     {"name": "tool", "arguments": {...}} or a list of such dicts.
     Returns (openai-shaped tool_calls, raw fence strings to strip from transcript).
     """
-    out: List[Dict[str, Any]] = []
-    consumed_fences: List[str] = []
+    out: list[dict[str, Any]] = []
+    consumed_fences: list[str] = []
     if not text or "```" not in text:
         return out, consumed_fences
     for m in _JSON_FENCE_RE.finditer(text):
@@ -2586,12 +2565,12 @@ def parse_inline_json_tool_calls(text: str) -> Tuple[List[Dict[str, Any]], List[
             obj = json.loads(raw_inner)
         except (json.JSONDecodeError, TypeError, ValueError):
             continue
-        items: List[Dict[str, Any]] = []
+        items: list[dict[str, Any]] = []
         if isinstance(obj, dict):
             items = [obj]
         elif isinstance(obj, list):
             items = [x for x in obj if isinstance(x, dict)]
-        batch: List[Dict[str, Any]] = []
+        batch: list[dict[str, Any]] = []
         for item in items:
             name = item.get("name") or item.get("tool")
             if not name or not isinstance(name, str):
@@ -2629,7 +2608,7 @@ def parse_inline_json_tool_calls(text: str) -> Tuple[List[Dict[str, Any]], List[
     return out, consumed_fences
 
 
-def _strip_json_fences_once_each(text: str, fences: List[str]) -> str:
+def _strip_json_fences_once_each(text: str, fences: list[str]) -> str:
     t = text
     for f in fences:
         if f in t:
@@ -2647,7 +2626,7 @@ def _inline_tool_parse_enabled() -> bool:
 
 def _allowed_tool_names_for_loop(
     registry: ToolRegistry,
-    exclude_prefixes: Optional[Sequence[str]],
+    exclude_prefixes: Sequence[str] | None,
 ) -> set:
     names = {t.name for t in registry.list_all()}
     if exclude_prefixes:

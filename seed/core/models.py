@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 def _utc_iso() -> str:
@@ -22,7 +22,7 @@ class Tool:
 
     name: str
     description: str
-    parameters: Dict[str, Any] = field(default_factory=dict)
+    parameters: dict[str, Any] = field(default_factory=dict)
     returns: str = "string"
     category: str = "builtin"
     version: str = "1.0"
@@ -34,16 +34,16 @@ class Command:
 
     name: str
     description: str = ""
-    aliases: List[str] = field(default_factory=list)
+    aliases: list[str] = field(default_factory=list)
 
 
 @dataclass
 class CommandRoutingResult:
     matched: bool
-    command: Optional[Command] = None
-    command_args: List[str] = field(default_factory=list)
-    suggestions: List[str] = field(default_factory=list)
-    error: Optional[str] = None
+    command: Command | None = None
+    command_args: list[str] = field(default_factory=list)
+    suggestions: list[str] = field(default_factory=list)
+    error: str | None = None
 
 
 @dataclass
@@ -52,10 +52,10 @@ class PortingModule:
 
     name: str
     description: str
-    command: Optional[str] = None
+    command: str | None = None
     enabled: bool = True
-    category: Optional[str] = None
-    examples: List[str] = field(default_factory=list)
+    category: str | None = None
+    examples: list[str] = field(default_factory=list)
 
     def __repr__(self) -> str:
         return f"PortingModule(name='{self.name}', command='{self.command}', category='{self.category}')"
@@ -68,7 +68,7 @@ class CommandEntry:
     name: str
     description: str
     category: str
-    help_text: Optional[str] = None
+    help_text: str | None = None
     enabled: bool = True
 
     def __repr__(self) -> str:
@@ -112,13 +112,13 @@ class UsageSummary:
 class QueryTurnResult:
     status: str
     turn_type: str
-    matched_commands: List[str] = field(default_factory=list)
-    matched_tools: List[str] = field(default_factory=list)
-    output: Optional[str] = None
-    stop_reason: Optional[str] = None
-    error: Optional[str] = None
+    matched_commands: list[str] = field(default_factory=list)
+    matched_tools: list[str] = field(default_factory=list)
+    output: str | None = None
+    stop_reason: str | None = None
+    error: str | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "status": self.status,
             "turn_type": self.turn_type,
@@ -143,11 +143,11 @@ class TurnMatchedCommand:
 @dataclass
 class AgentTurnResult:
     session_id: str
-    messages: List[str] = field(default_factory=list)
+    messages: list[str] = field(default_factory=list)
     tokens: UsageSummary = field(default_factory=UsageSummary)
-    matched_commands: List[TurnMatchedCommand] = field(default_factory=list)
-    error: Optional[str] = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    matched_commands: list[TurnMatchedCommand] = field(default_factory=list)
+    error: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 TurnResult = AgentTurnResult
@@ -161,13 +161,13 @@ class Session:
     name: str
     created_at: str = ""
     updated_at: str = ""
-    messages: List[Dict[str, Any]] = field(default_factory=list)
-    turns: List[AgentTurnResult] = field(default_factory=list)
-    config: Dict[str, Any] = field(default_factory=dict)
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    messages: list[dict[str, Any]] = field(default_factory=list)
+    turns: list[AgentTurnResult] = field(default_factory=list)
+    config: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def create(cls, name: str, config: Optional[Dict[str, Any]] = None) -> Session:
+    def create(cls, name: str, config: dict[str, Any] | None = None) -> Session:
         now = _utc_iso()
         return cls(
             id=uuid.uuid4().hex,
@@ -196,7 +196,7 @@ class Session:
         )
 
     def add_message(self, role: str, content: str, **extra: Any) -> None:
-        msg: Dict[str, Any] = {"role": role, "content": content}
+        msg: dict[str, Any] = {"role": role, "content": content}
         if extra:
             msg.update(extra)
         self.messages.append(msg)

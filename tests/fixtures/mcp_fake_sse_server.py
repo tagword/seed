@@ -12,7 +12,7 @@ import json
 import logging
 import sys
 import threading
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 
 logging.basicConfig(level=logging.DEBUG, format="%(levelname)s %(message)s")

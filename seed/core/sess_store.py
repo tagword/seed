@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 from seed.core.models import Session
 
@@ -21,7 +21,7 @@ class SessionStore:
     def save_session(self, session: Session) -> None:
         self.base_path.mkdir(parents=True, exist_ok=True)
         path = self.base_path / f"{session.id}.json"
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "id": session.id,
             "name": session.name,
             "created_at": session.created_at,

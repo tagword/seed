@@ -2,9 +2,10 @@
 
 import json
 import os
-from typing import Optional, List, Dict, Any
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime
+from typing import Any, Optional
+
 
 def user_data_dir() -> str:
     """``SEED_PROJECT_ROOT`` when set (product bootstrap); else generic ``~/.seed``."""
@@ -23,22 +24,22 @@ class SessionTokens:
     """Token usage tracking for a session"""
     input_tokens: int = 0
     output_tokens: int = 0
-    
+
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "SessionTokens":
+    def from_dict(cls, data: dict[str, Any]) -> "SessionTokens":
         return cls(input_tokens=data.get('input_tokens', 0), output_tokens=data.get('output_tokens', 0))
 
 @dataclass
 class SessionData:
     """Session state for persistence"""
     session_id: str
-    messages: List[str]
+    messages: list[str]
     created_at: str
     updated_at: str
-    metrics: Dict[str, int]
-    tokens: Dict[str, int]
+    metrics: dict[str, int]
+    tokens: dict[str, int]
     turn_count: int
-    
+
     @classmethod
     def from_session(cls, session, tokens_in: int, tokens_out: int) -> "SessionData":
         return cls(
@@ -56,10 +57,10 @@ def ensure_session_dir():
     os.makedirs(sessions_dir(), exist_ok=True)
 
 
-def save_session(session_id: str, messages: List[str], tokens_in: int, tokens_out: int, auto_create: bool = True):
+def save_session(session_id: str, messages: list[str], tokens_in: int, tokens_out: int, auto_create: bool = True):
     """
     Save session data to file.
-    
+
     Arguments:
         session_id: Unique session identifier
         messages: List of messages in the session
@@ -69,7 +70,7 @@ def save_session(session_id: str, messages: List[str], tokens_in: int, tokens_ou
     """
     if auto_create:
         ensure_session_dir()
-    
+
     session_data = SessionData(
         session_id=session_id,
         messages=messages,
@@ -79,33 +80,33 @@ def save_session(session_id: str, messages: List[str], tokens_in: int, tokens_ou
         tokens={'input': tokens_in, 'output': tokens_out},
         turn_count=0
     )
-    
+
     file_path = os.path.join(sessions_dir(), f"{session_id}.json")
     with open(file_path, 'w', encoding='utf-8') as f:
         json.dump(asdict(session_data), f, indent=2, ensure_ascii=False)
-    
+
     return file_path
 
 
 def load_session(session_id: str) -> Optional[SessionData]:
     """
     Load session data from file.
-    
+
     Arguments:
         session_id: Unique session identifier
-    
+
     Returns:
         SessionData if found, None otherwise
     """
     file_path = os.path.join(sessions_dir(), f"{session_id}.json")
     if not os.path.exists(file_path):
         return None
-    
-    with open(file_path, 'r', encoding='utf-8') as f:
+
+    with open(file_path, encoding='utf-8') as f:
         data = json.load(f)
         return SessionData(**data)
 
-def list_sessions() -> List[str]:
+def list_sessions() -> list[str]:
     """List all session IDs in the sessions directory."""
     ensure_session_dir()
     sessions = []
@@ -122,7 +123,7 @@ def delete_session(session_id: str) -> bool:
         return True
     return False
 
-def load_all_sessions() -> List[SessionData]:
+def load_all_sessions() -> list[SessionData]:
     """Load all session data."""
     ensure_session_dir()
     sessions = []

@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 import logging
-from typing import List, Optional, Tuple
 
 from seed.core.models import Command, CommandRoutingResult
 
 logger = logging.getLogger(__name__)
 
 
-def tokenize_input(input_string: str) -> Tuple[str, List[str]]:
+def tokenize_input(input_string: str) -> tuple[str, list[str]]:
     tokens = input_string.strip().split()
     if not tokens:
         return "", []
@@ -35,8 +34,8 @@ def edit_distance(s1: str, s2: str) -> int:
     return previous_row[-1]
 
 
-def fuzzy_match(input_cmd: str, commands: List[Command], threshold: int = 3) -> List[str]:
-    suggestions: List[Tuple[int, str]] = []
+def fuzzy_match(input_cmd: str, commands: list[Command], threshold: int = 3) -> list[str]:
+    suggestions: list[tuple[int, str]] = []
     input_lower = input_cmd.lower()
     for cmd in commands:
         if cmd.name.lower() == input_lower or any(
@@ -50,7 +49,7 @@ def fuzzy_match(input_cmd: str, commands: List[Command], threshold: int = 3) -> 
     return [name for _, name in suggestions[:3]] if suggestions else []
 
 
-def find_command(input_cmd: str, commands: List[Command], fuzzy_threshold: int = 3) -> CommandRoutingResult:
+def find_command(input_cmd: str, commands: list[Command], fuzzy_threshold: int = 3) -> CommandRoutingResult:
     input_lower = input_cmd.lower().strip()
     for cmd in commands:
         if cmd.name.lower() == input_lower:
@@ -104,12 +103,12 @@ class CommandRouter:
     """Register commands and route raw input strings."""
 
     def __init__(self) -> None:
-        self.commands: List[Command] = []
+        self.commands: list[Command] = []
 
     def add_command(self, command: Command) -> None:
         self.commands.append(command)
 
-    def add_commands(self, commands: List[Command]) -> None:
+    def add_commands(self, commands: list[Command]) -> None:
         self.commands.extend(commands)
 
     def remove_command(self, name: str) -> bool:
@@ -121,7 +120,7 @@ class CommandRouter:
                 return True
         return False
 
-    def get_command(self, name: str) -> Optional[Command]:
+    def get_command(self, name: str) -> Command | None:
         for cmd in self.commands:
             if cmd.name.lower() == name.lower() or any(
                 alias.lower() == name.lower() for alias in cmd.aliases
@@ -129,7 +128,7 @@ class CommandRouter:
                 return cmd
         return None
 
-    def list_commands(self) -> List[Command]:
+    def list_commands(self) -> list[Command]:
         return self.commands.copy()
 
     def count_commands(self) -> int:

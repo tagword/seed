@@ -10,10 +10,10 @@ and token/session bookkeeping.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from seed.core.models import QueryTurnResult, UsageMetrics
 from seed.core.persistence import sessions_dir
@@ -29,8 +29,8 @@ class EngineConfig:
     max_turns: int = DEFAULT_MAX_TURNS
     token_budget: int = DEFAULT_BUDGET_TOKENS
     compact_after: int = DEFAULT_COMPACT_AFTER
-    auto_save_dir: Optional[str] = None
-    session_id: Optional[str] = None
+    auto_save_dir: str | None = None
+    session_id: str | None = None
 
 
 class QueryEngine:
@@ -39,18 +39,18 @@ class QueryEngine:
     Handles message routing, token tracking, and session management.
     """
 
-    def __init__(self, config: Optional[EngineConfig] = None, session_id: Optional[str] = None):
+    def __init__(self, config: EngineConfig | None = None, session_id: str | None = None):
         self.config = config or EngineConfig()
         self.session_id = session_id or "session"
-        self.message_history: List[str] = []
-        self.turn_results: List[QueryTurnResult] = []
+        self.message_history: list[str] = []
+        self.turn_results: list[QueryTurnResult] = []
         self.metrics = UsageMetrics()
         self.turn_count = 0
         self.is_terminated = False
         self.token_input = 0
         self.token_output = 0
 
-    def submit_message(self, message: str, turn_limit: Optional[int] = None) -> QueryTurnResult:
+    def submit_message(self, message: str, turn_limit: int | None = None) -> QueryTurnResult:
         """Process a message through the turn loop."""
         if self.is_terminated:
             return QueryTurnResult(
@@ -94,7 +94,7 @@ class QueryEngine:
             stop_reason=None,
         )
 
-    def persist_session(self) -> Optional[str]:
+    def persist_session(self) -> str | None:
         """Write a JSON snapshot of engine state under ``auto_save_dir`` or the default sessions path."""
         session_dir = (
             Path(self.config.auto_save_dir).resolve()
@@ -103,7 +103,7 @@ class QueryEngine:
         )
         session_dir.mkdir(parents=True, exist_ok=True)
         sid = self.session_id or "session"
-        data: Dict[str, Any] = {
+        data: dict[str, Any] = {
             "session_id": sid,
             "messages": self.message_history,
             "created_at": datetime.now().isoformat(),

@@ -8,13 +8,14 @@ triggered explicitly via :func:`prune_projection_audit`.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from seed.core import env_access as _ea
 
@@ -22,15 +23,15 @@ logger = logging.getLogger(__name__)
 
 _SAFE_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 _SEQ_LOCK = threading.Lock()
-_SEQ_BY_DIR: Dict[str, int] = {}
+_SEQ_BY_DIR: dict[str, int] = {}
 
-_LLM_PROJECTION_AUDIT: Tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT",)
-_LLM_PROJECTION_AUDIT_DIR: Tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT_DIR",)
-_LLM_PROJECTION_AUDIT_MAX_DAYS: Tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT_MAX_DAYS",)
+_LLM_PROJECTION_AUDIT: tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT",)
+_LLM_PROJECTION_AUDIT_DIR: tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT_DIR",)
+_LLM_PROJECTION_AUDIT_MAX_DAYS: tuple[str, ...] = ("SEED_LLM_PROJECTION_AUDIT_MAX_DAYS",)
 
 DEFAULT_MAX_DAYS = 30
 _PRUNE_EVERY = 20
-_PRUNE_COUNTER: Dict[str, int] = {}
+_PRUNE_COUNTER: dict[str, int] = {}
 
 
 def projection_audit_enabled() -> bool:
@@ -42,7 +43,7 @@ def _safe_slug(session_id: str) -> str:
     return s[:128]
 
 
-def _parse_active_session() -> Tuple[str, str]:
+def _parse_active_session() -> tuple[str, str]:
     from seed.core.agent_context import get_active_agent_id, get_active_llm_session
 
     raw = (get_active_llm_session() or "").strip()
@@ -59,20 +60,17 @@ def _parse_active_session() -> Tuple[str, str]:
 def _audit_root(
     agent_id: str,
     session_id: str,
-    project_id: Optional[str] = None,
+    project_id: str | None = None,
 ) -> Path:
     custom = _ea.pick_nonempty(*_LLM_PROJECTION_AUDIT_DIR)
     if custom:
         base = Path(custom).expanduser().resolve()
     else:
-        from seed.core.llm_sess import agent_sessions_dir, agent_project_data_subdir
+        from seed.core.llm_sess import agent_project_data_subdir, agent_sessions_dir
 
         aid = (agent_id or "").strip() or "default"
         pid = (project_id or "").strip()
-        if pid:
-            base = agent_project_data_subdir(aid, pid, "sessions")
-        else:
-            base = agent_sessions_dir(aid)
+        base = agent_project_data_subdir(aid, pid, "sessions") if pid else agent_sessions_dir(aid)
     slug = _safe_slug(session_id)
     return (base / "_audit" / slug).resolve()
 
@@ -100,11 +98,11 @@ def _next_seq(audit_dir: Path) -> int:
     return n
 
 
-def _json_safe_copy(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _json_safe_copy(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     try:
         return json.loads(json.dumps(messages, ensure_ascii=False, default=str))
     except (TypeError, ValueError):
-        out: List[Dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         for m in messages:
             if isinstance(m, dict):
                 out.append({k: v for k, v in m.items()})
@@ -116,16 +114,16 @@ def _json_body_bytes(value: Any) -> int:
 
 
 def persist_llm_projection_audit(
-    messages: List[Dict[str, Any]],
+    messages: list[dict[str, Any]],
     *,
     kind: str = "chat",
     round_index: int = 0,
-    tools: Optional[List[Dict[str, Any]]] = None,
-    agent_id: Optional[str] = None,
-    session_id: Optional[str] = None,
-    project_id: Optional[str] = None,
-    extra: Optional[Dict[str, Any]] = None,
-) -> Optional[Path]:
+    tools: list[dict[str, Any]] | None = None,
+    agent_id: str | None = None,
+    session_id: str | None = None,
+    project_id: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> Path | None:
     """
     Write a snapshot of the exact ``messages`` list sent to the LLM (or summarizer).
 
@@ -169,7 +167,7 @@ def persist_llm_projection_audit(
     body_bytes = _json_body_bytes(payload_messages)
     payload_tools = _json_safe_copy(tools or []) if tools else []
     tools_bytes = _json_body_bytes(payload_tools) if payload_tools else 0
-    record: Dict[str, Any] = {
+    record: dict[str, Any] = {
         "version": 1,
         "ts": datetime.now(timezone.utc).isoformat(),
         "seq": seq,
@@ -221,10 +219,10 @@ def persist_llm_projection_audit(
 
 
 def append_projection_audit_usage(
-    audit_path: Optional[Path],
-    usage: Optional[Dict[str, Any]],
+    audit_path: Path | None,
+    usage: dict[str, Any] | None,
     *,
-    meta: Optional[Dict[str, Any]] = None,
+    meta: dict[str, Any] | None = None,
 ) -> bool:
     """Attach post-call usage metadata to an audit snapshot."""
     if not audit_path or not usage:
@@ -251,7 +249,7 @@ def append_projection_audit_usage(
 
         idx_path = path.parent / "index.jsonl"
         if idx_path.is_file():
-            lines: List[str] = []
+            lines: list[str] = []
             for line in idx_path.read_text(encoding="utf-8").splitlines():
                 raw = line.strip()
                 if not raw:
@@ -285,9 +283,9 @@ def projection_audit_max_days() -> int:
 def prune_projection_audit(
     audit_dir: Path,
     *,
-    max_days: Optional[int] = None,
+    max_days: int | None = None,
     dry_run: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Prune old snapshots in one session audit dir.
 
     Drops any snapshot older than ``max_days`` (env default when omitted).
@@ -296,7 +294,7 @@ def prune_projection_audit(
     """
     audit_dir = Path(audit_dir)
     d = projection_audit_max_days() if max_days is None else int(max_days)
-    stats: Dict[str, Any] = {"kept": 0, "removed": 0, "freed_bytes": 0}
+    stats: dict[str, Any] = {"kept": 0, "removed": 0, "freed_bytes": 0}
     if not audit_dir.is_dir():
         return stats
 
@@ -308,7 +306,7 @@ def prune_projection_audit(
     if d > 0:
         cutoff_ts = datetime.now(timezone.utc).timestamp() - d * 86400
 
-    doomed: List[Path] = []
+    doomed: list[Path] = []
     # 1) age-based
     if cutoff_ts is not None:
         for f in files:
@@ -323,10 +321,8 @@ def prune_projection_audit(
 
     if dry_run:
         for f in doomed:
-            try:
+            with contextlib.suppress(OSError):
                 stats["freed_bytes"] += f.stat().st_size
-            except OSError:
-                pass
         return stats
 
     for f in doomed:
@@ -340,7 +336,7 @@ def prune_projection_audit(
     idx_path = audit_dir / "index.jsonl"
     if idx_path.is_file() and doomed_set:
         try:
-            kept_lines: List[str] = []
+            kept_lines: list[str] = []
             for line in idx_path.read_text(encoding="utf-8").splitlines():
                 raw = line.strip()
                 if not raw:
@@ -366,12 +362,12 @@ def prune_projection_audit(
 def prune_projection_audit_root(
     root: Path,
     *,
-    max_days: Optional[int] = None,
+    max_days: int | None = None,
     dry_run: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Prune every ``<root>/<session>/`` audit dir under one audit root."""
     root = Path(root)
-    total: Dict[str, Any] = {"sessions": 0, "kept": 0, "removed": 0, "freed_bytes": 0}
+    total: dict[str, Any] = {"sessions": 0, "kept": 0, "removed": 0, "freed_bytes": 0}
     if not root.is_dir():
         return total
     for sub in sorted(root.iterdir()):
@@ -387,9 +383,9 @@ def prune_projection_audit_root(
 
 def prune_projection_audit_all(
     *,
-    max_days: Optional[int] = None,
+    max_days: int | None = None,
     dry_run: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Prune every session audit dir under the default agent sessions root.
 
     Covers both ``<agent>/sessions/_audit`` and every
@@ -397,7 +393,7 @@ def prune_projection_audit_all(
     """
     from seed.core.llm_sess import agent_sessions_dir
 
-    roots: List[Path] = []
+    roots: list[Path] = []
     try:
         base = agent_sessions_dir(None)
     except Exception:  # noqa: BLE001
@@ -413,7 +409,7 @@ def prune_projection_audit_all(
                     roots.append(cand)
     except OSError:
         pass
-    total: Dict[str, Any] = {"sessions": 0, "kept": 0, "removed": 0, "freed_bytes": 0}
+    total: dict[str, Any] = {"sessions": 0, "kept": 0, "removed": 0, "freed_bytes": 0}
     for root in roots:
         st = prune_projection_audit_root(root, max_days=max_days, dry_run=dry_run)
         for k in ("sessions", "kept", "removed", "freed_bytes"):
@@ -438,16 +434,16 @@ def _maybe_prune(audit_dir: Path) -> None:
 def list_projection_audit_index(
     session_id: str,
     *,
-    agent_id: Optional[str] = None,
-    project_id: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    agent_id: str | None = None,
+    project_id: str | None = None,
+) -> list[dict[str, Any]]:
     """Read ``index.jsonl`` entries for a session (newest last)."""
     aid = (agent_id or "").strip() or "default"
     audit_dir = _audit_root(aid, session_id, project_id)
     idx_path = audit_dir / "index.jsonl"
     if not idx_path.is_file():
         return []
-    rows: List[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     try:
         for line in idx_path.read_text(encoding="utf-8").splitlines():
             line = line.strip()
@@ -464,11 +460,11 @@ def list_projection_audit_index(
 def load_projection_audit_snapshot(
     session_id: str,
     *,
-    seq: Optional[int] = None,
-    path: Optional[Path] = None,
-    agent_id: Optional[str] = None,
-    project_id: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
+    seq: int | None = None,
+    path: Path | None = None,
+    agent_id: str | None = None,
+    project_id: str | None = None,
+) -> dict[str, Any] | None:
     """Load one audit JSON by ``seq`` or explicit ``path``."""
     if path is not None:
         p = Path(path)

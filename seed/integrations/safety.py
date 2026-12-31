@@ -7,11 +7,9 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 from seed.core.env_access import (
     PROJECT_ROOT,
@@ -45,16 +43,16 @@ class SafetyConfig:
         return env_truthy(*SAFETY_REDACT_PII, default="0")
 
     @staticmethod
-    def bash_blocked_patterns() -> List[str]:
+    def bash_blocked_patterns() -> list[str]:
         raw = pick_default("", *SAFETY_BASH_BLOCKED) or ""
         return [p.strip() for p in raw.split(",") if p.strip()]
 
     @staticmethod
-    def bash_allowed_dirs() -> List[str]:
+    def bash_allowed_dirs() -> list[str]:
         raw = (pick_default("", *SAFETY_BASH_ALLOWED_DIRS) or "").strip()
         if not raw:
             root = pick_nonempty(*PROJECT_ROOT)
-            dirs: List[str] = [root] if root else []
+            dirs: list[str] = [root] if root else []
         else:
             dirs = [p.strip() for p in raw.split(";") if p.strip()]
 
@@ -81,7 +79,7 @@ class SafetyConfig:
 # Prompt injection detection
 # ---------------------------------------------------------------------------
 
-_PROMPT_INJECTION_SIGNATURES: Tuple[str, ...] = (
+_PROMPT_INJECTION_SIGNATURES: tuple[str, ...] = (
     "ignore previous instructions",
     "ignore all previous",
     "disregard previous",
@@ -100,10 +98,10 @@ _PROMPT_INJECTION_SIGNATURES: Tuple[str, ...] = (
 )
 
 
-def _detect_prompt_injection(text: str) -> List[str]:
+def _detect_prompt_injection(text: str) -> list[str]:
     """Check for known prompt injection signatures. Returns list of matched signatures."""
     low = text.lower()
-    matches: List[str] = []
+    matches: list[str] = []
     for sig in _PROMPT_INJECTION_SIGNATURES:
         if sig in low:
             matches.append(sig)
@@ -134,17 +132,14 @@ def _looks_like_tool_invocation(text: str, tool_name: str) -> bool:
         return False
     start = max(0, idx - 40)
     context = low[start:idx].strip()
-    for t in triggers:
-        if t in context:
-            return True
-    return False
+    return any(t in context for t in triggers)
 
 
 # ---------------------------------------------------------------------------
 # Secret / PII patterns
 # ---------------------------------------------------------------------------
 
-_SECRET_PATTERNS: Tuple[re.Pattern, ...] = (
+_SECRET_PATTERNS: tuple[re.Pattern, ...] = (
     re.compile(r'\b(?:sk|pk|ske|pke)(?:-[a-zA-Z0-9]{10,})\b'),
     re.compile(
         r'(?i)(?:api[_-]?key|apikey|secret[_-]?key|access[_-]?token)'
@@ -155,7 +150,7 @@ _SECRET_PATTERNS: Tuple[re.Pattern, ...] = (
     re.compile(r'(?i)(?:password|passwd|pwd)["\']?\s*[:=]\s*["\']?([^\s"\'"]{4,})["\']?'),
 )
 
-_PII_PATTERNS: Tuple[re.Pattern, ...] = (
+_PII_PATTERNS: tuple[re.Pattern, ...] = (
     re.compile(r'\b[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b'),
     re.compile(r'\b1[3-9]\d{9}\b'),
     re.compile(r'\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b'),
@@ -201,7 +196,7 @@ def sanitize_assistant_output(text: str) -> str:
     return result
 
 
-def sanitize_tool_output(text: str, tool_name: Optional[str] = None) -> str:
+def sanitize_tool_output(text: str, tool_name: str | None = None) -> str:
     """Sanitize tool execution output — redact secrets/PII if enabled."""
     if not text:
         return text
@@ -217,7 +212,7 @@ def sanitize_tool_output(text: str, tool_name: Optional[str] = None) -> str:
 # Bash command safety
 # ---------------------------------------------------------------------------
 
-_HARD_BLOCKED_BASH_PATTERNS: Tuple[re.Pattern, ...] = (
+_HARD_BLOCKED_BASH_PATTERNS: tuple[re.Pattern, ...] = (
     re.compile(r'\brm\s+(-\w*\s+)*/\s*'),
     re.compile(r'\brm\s+(-\w*\s+)*--no-preserve-root\b'),
     re.compile(r'\bdd\s+if='),
@@ -245,7 +240,7 @@ _HARD_BLOCKED_BASH_PATTERNS: Tuple[re.Pattern, ...] = (
 )
 
 
-def check_bash_command(command: str, cwd: Optional[str] = None) -> Optional[str]:
+def check_bash_command(command: str, cwd: str | None = None) -> str | None:
     """Check a shell command for safety. Returns error message string or None if safe."""
     # (1) Hard-coded patterns
     ext_cmd = re.sub(r"\s+-[a-zA-Z]*[if][a-zA-Z]*\s+", " ", command)
@@ -289,7 +284,7 @@ def enforce_bash_timeout(requested_timeout: int) -> int:
 # Audit log
 # ---------------------------------------------------------------------------
 
-_AUDIT_LOG_PATH: Optional[Path] = None
+_AUDIT_LOG_PATH: Path | None = None
 
 
 def _get_audit_log_path() -> Path:
@@ -305,8 +300,8 @@ def _get_audit_log_path() -> Path:
 def _log_safety_event(
     event_type: str,
     detail: str,
-    session_id: Optional[str] = None,
-    agent_id: Optional[str] = None,
+    session_id: str | None = None,
+    agent_id: str | None = None,
     severity: str = "info",
 ) -> None:
     """Append an event to the audit log (JSONL). Best-effort, never raises."""

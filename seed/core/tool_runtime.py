@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 from seed.core.models import Tool
 
@@ -22,9 +22,9 @@ def _hook_preview(result: Any, *, max_len: int = 500) -> str:
 def _emit_tool_hooks(
     event: str,
     tool_name: str,
-    kwargs: Dict[str, Any],
+    kwargs: dict[str, Any],
     *,
-    extra: Optional[Dict[str, Any]] = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     try:
         from seed.core.agent_context import get_active_llm_session
@@ -37,7 +37,7 @@ def _emit_tool_hooks(
             agent_id, session_id = raw.split("::", 1)
         elif raw:
             session_id = raw
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "tool_name": tool_name,
             "arguments": dict(kwargs),
             "session_id": session_id,
@@ -53,7 +53,7 @@ def _emit_tool_hooks(
 class ToolExecutionError(Exception):
     """Exception raised for tool execution errors."""
 
-    def __init__(self, tool_name: str, message: str, original_error: Optional[Exception] = None):
+    def __init__(self, tool_name: str, message: str, original_error: Exception | None = None):
         self.tool_name = tool_name
         self.message = message
         self.original_error = original_error
@@ -64,8 +64,8 @@ class ToolRegistry:
     """Registry for managing available tools."""
 
     def __init__(self):
-        self.tools: Dict[str, Tool] = {}
-        self.handlers: Dict[str, Callable[..., Any]] = {}
+        self.tools: dict[str, Tool] = {}
+        self.handlers: dict[str, Callable[..., Any]] = {}
 
     def register(self, tool: Tool, handler: Callable[..., Any]) -> None:
         if tool.name in self.tools:
@@ -82,10 +82,10 @@ class ToolRegistry:
             return True
         return False
 
-    def get(self, name: str) -> Optional[Tool]:
+    def get(self, name: str) -> Tool | None:
         return self.tools.get(name)
 
-    def list_all(self) -> List[Tool]:
+    def list_all(self) -> list[Tool]:
         return list(self.tools.values())
 
     def count(self) -> int:
@@ -94,7 +94,7 @@ class ToolRegistry:
     def exists(self, name: str) -> bool:
         return name in self.tools
 
-    def get_available_tools(self) -> List[Dict[str, Any]]:
+    def get_available_tools(self) -> list[dict[str, Any]]:
         return [
             {
                 "name": tool.name,
@@ -195,7 +195,7 @@ class ToolExecutor:
                 original_error=e,
             )
 
-    def execute_with_validation(self, tool: str, args: Dict[str, Any]) -> Any:
+    def execute_with_validation(self, tool: str, args: dict[str, Any]) -> Any:
         if not self.registry.exists(tool):
             raise ToolExecutionError(
                 tool_name=tool,
@@ -215,7 +215,7 @@ class ToolExecutor:
 
         return self.execute(tool, **args)
 
-    async def execute_with_validation_async(self, tool: str, args: Dict[str, Any]) -> Any:
+    async def execute_with_validation_async(self, tool: str, args: dict[str, Any]) -> Any:
         if not self.registry.exists(tool):
             raise ToolExecutionError(
                 tool_name=tool,
@@ -231,7 +231,7 @@ class ToolExecutor:
             self._validate_parameters(meta, args)
         return await self.execute_async(tool, **args)
 
-    def _validate_parameters(self, tool: Tool, args: Dict[str, Any]) -> None:
+    def _validate_parameters(self, tool: Tool, args: dict[str, Any]) -> None:
         required = [
             name for name, params in tool.parameters.items() if "required" in params and params["required"]
         ]

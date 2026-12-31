@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 import pytest
@@ -33,10 +34,8 @@ def seed_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _cleanup_conns():
     yield
     # 清理连接缓存，避免跨测试污染
-    try:
+    with contextlib.suppress(Exception):
         _close_conn(agent_id_default())
-    except Exception:
-        pass
 
 
 def _make_session(sid: str, *, project_id=None, channel=None, source=None) -> Session:

@@ -8,8 +8,9 @@ import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from seed.core.paths import agent_home, agent_id_default
 from seed_tools import ToolExecutor, ToolRegistry, setup_builtin_tools
+
+from seed.core.paths import agent_home, agent_id_default
 
 logger = logging.getLogger(__name__)
 

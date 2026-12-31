@@ -6,9 +6,9 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
-from seed.core.config_plane import config_dir, project_root
+from seed.core.config_plane import config_dir
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +41,12 @@ class LSPServerConfig:
         return [self.command.strip(), *[str(a) for a in self.args]]
 
 
-def lsp_config_path(base: Optional[Path] = None) -> Path:
+def lsp_config_path(base: Path | None = None) -> Path:
     root = config_dir() if base is None else (base.resolve() / "config")
     return root / LSP_CONFIG_FILENAME
 
 
-def load_lsp_config(base: Optional[Path] = None) -> dict[str, Any]:
+def load_lsp_config(base: Path | None = None) -> dict[str, Any]:
     path = lsp_config_path(base)
     if not path.is_file():
         return dict(_DEFAULT)
@@ -65,7 +65,7 @@ def load_lsp_config(base: Optional[Path] = None) -> dict[str, Any]:
     return out
 
 
-def ensure_default_lsp_config(base: Optional[Path] = None) -> None:
+def ensure_default_lsp_config(base: Path | None = None) -> None:
     path = lsp_config_path(base)
     if path.is_file():
         return
@@ -73,7 +73,7 @@ def ensure_default_lsp_config(base: Optional[Path] = None) -> None:
     path.write_text(json.dumps(_DEFAULT, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def server_for_filepath(filepath: str | Path, base: Optional[Path] = None) -> Optional[LSPServerConfig]:
+def server_for_filepath(filepath: str | Path, base: Path | None = None) -> LSPServerConfig | None:
     cfg = load_lsp_config(base)
     lm = cfg.get("language_map") or {}
     servers = cfg.get("servers") or {}

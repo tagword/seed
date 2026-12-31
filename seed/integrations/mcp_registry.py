@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Callable, Dict
+from typing import Any, Callable
 
 from seed.core.env_access import MCP_REGISTER_TOOLS, env_truthy
 from seed.core.models import Tool
@@ -48,7 +48,7 @@ def parse_mcp_registry_tool_name(registry_name: str) -> tuple[str, str] | None:
     return sid_seg, t_seg
 
 
-def input_schema_to_parameters(schema: Dict[str, Any]) -> Dict[str, Any]:
+def input_schema_to_parameters(schema: dict[str, Any]) -> dict[str, Any]:
     """Convert MCP ``inputSchema`` JSON Schema object to Seed ``Tool.parameters``."""
     if not isinstance(schema, dict):
         return {}
@@ -56,7 +56,7 @@ def input_schema_to_parameters(schema: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(props, dict):
         return {}
     required = set(schema.get("required") or [])
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     for pname, pdef in props.items():
         if not isinstance(pdef, dict):
             continue
@@ -98,10 +98,7 @@ def make_mcp_tool_handler(server_id: str, tool_name: str) -> Callable[..., str]:
 def _tool_from_mcp(server_id: str, info: MCPToolInfo) -> Tool:
     reg_name = mcp_registry_tool_name(server_id, info.name)
     desc = (info.description or "").strip()
-    if not desc:
-        desc = f"MCP tool {info.name!r} on server {server_id!r}"
-    else:
-        desc = f"[MCP:{server_id}] {desc}"
+    desc = f"MCP tool {info.name!r} on server {server_id!r}" if not desc else f"[MCP:{server_id}] {desc}"
     return Tool(
         name=reg_name,
         description=desc,

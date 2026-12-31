@@ -2,7 +2,8 @@
 
 import re
 from functools import lru_cache
-from typing import Optional, List
+from typing import Optional
+
 from seed.core.models import CommandEntry
 
 
@@ -22,7 +23,7 @@ def invalidate_routing_cache() -> None:
     _agent_tool_entries.cache_clear()
 
 
-def _routing_entries_all() -> List[CommandEntry]:
+def _routing_entries_all() -> list[CommandEntry]:
     """Agent tools first; static shell-oriented list excludes names that collide with agent tools."""
     agent = list(_agent_tool_entries())
     taken = {e.name.lower() for e in agent}
@@ -104,7 +105,7 @@ COMMAND_REGISTRY = [
 ]
 
 
-def get_all_commands() -> List[CommandEntry]:
+def get_all_commands() -> list[CommandEntry]:
     """Return static shell-oriented entries plus registered agent tools."""
     return _routing_entries_all()
 
@@ -112,11 +113,11 @@ def get_all_commands() -> List[CommandEntry]:
 def get_command(name: str, case_insensitive: bool = True) -> Optional[CommandEntry]:
     """
     Get exact command match by name.
-    
+
     Arguments:
         name: Command name to find
         case_insensitive: If True, match regardless of case
-    
+
     Returns:
         CommandEntry if found, None otherwise
     """
@@ -128,15 +129,15 @@ def get_command(name: str, case_insensitive: bool = True) -> Optional[CommandEnt
     return None
 
 
-def find_commands(query: str, limit: int = 20, case_insensitive: bool = True) -> List[CommandEntry]:
+def find_commands(query: str, limit: int = 20, case_insensitive: bool = True) -> list[CommandEntry]:
     """
     Find commands using partial matching with scoring.
-    
+
     Arguments:
         query: Search query string
         limit: Maximum number of results
         case_insensitive: If True, match regardless of case
-    
+
     Returns:
         List of matched CommandEntry sorted by match quality
     """
@@ -145,11 +146,11 @@ def find_commands(query: str, limit: int = 20, case_insensitive: bool = True) ->
 
 def score_entries(
     query: str,
-    entries: List[CommandEntry],
+    entries: list[CommandEntry],
     *,
     limit: int = 20,
     case_insensitive: bool = True,
-) -> List[CommandEntry]:
+) -> list[CommandEntry]:
     """
     Score and select best entries using the same heuristic as find_commands().
 

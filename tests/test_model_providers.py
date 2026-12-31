@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from seed.core.model_providers import (
+    _minimax_image_url,
     infer_provider_from_url,
     preset_display_fields,
     resolve_chat_protocol,
@@ -11,7 +12,6 @@ from seed.core.model_providers import (
     size_to_minimax_aspect_ratio,
     size_to_volcengine_size,
     uses_deepseek_chat_protocol,
-    _minimax_image_url,
 )
 
 
@@ -291,7 +291,7 @@ def test_normalize_volcengine_image_model() -> None:
 
 
 def test_preset_auto_name() -> None:
-    from seed.core.model_providers import preset_auto_name, preset_auto_id
+    from seed.core.model_providers import preset_auto_id, preset_auto_name
 
     assert preset_auto_name("minimax", "image-01") == "minimax/image-01"
     assert preset_auto_id("minimax", "image-01") == "minimax_image-01"

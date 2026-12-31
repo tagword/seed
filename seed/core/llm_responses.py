@@ -28,7 +28,8 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from typing import Any, Dict, Iterable, Iterator, List, Optional
+from collections.abc import Iterable, Iterator
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ def _text_of(content: Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        parts: List[str] = []
+        parts: list[str] = []
         for p in content:
             if isinstance(p, str):
                 parts.append(p)
@@ -91,10 +92,10 @@ def _as_json_str(value: Any) -> str:
 # ---------------------------------------------------------------------------
 
 def build_responses_input(
-    messages: Iterable[Dict[str, Any]],
+    messages: Iterable[dict[str, Any]],
     *,
     include_reasoning: bool = True,
-) -> tuple[List[Dict[str, Any]], str]:
+) -> tuple[list[dict[str, Any]], str]:
     """Convert OpenAI-shaped messages into Responses ``input`` items.
 
     Returns ``(items, instructions)``.
@@ -110,8 +111,8 @@ def build_responses_input(
     instead.  Callers that hit a rejection can retry with
     ``include_reasoning=False``.
     """
-    items: List[Dict[str, Any]] = []
-    instructions_parts: List[str] = []
+    items: list[dict[str, Any]] = []
+    instructions_parts: list[str] = []
 
     for m in messages or []:
         if not isinstance(m, dict):
@@ -211,7 +212,7 @@ def build_responses_input(
     return items, instructions
 
 
-def _to_responses_content(content: Any, *, role: str) -> List[Dict[str, Any]]:
+def _to_responses_content(content: Any, *, role: str) -> list[dict[str, Any]]:
     """Map a Chat-Completions ``content`` value to Responses content parts."""
     text_type = "output_text" if role == "assistant" else "input_text"
 
@@ -228,7 +229,7 @@ def _to_responses_content(content: Any, *, role: str) -> List[Dict[str, Any]]:
     if not isinstance(content, list):
         return []
 
-    parts: List[Dict[str, Any]] = []
+    parts: list[dict[str, Any]] = []
     for p in content:
         if isinstance(p, str):
             if p:
@@ -248,7 +249,7 @@ def _to_responses_content(content: Any, *, role: str) -> List[Dict[str, Any]]:
             src = p.get("image_url") or p.get("image")
             url = src.get("url") if isinstance(src, dict) else (src if isinstance(src, str) else None)
             if url:
-                part: Dict[str, Any] = {"type": "input_image", "image_url": url}
+                part: dict[str, Any] = {"type": "input_image", "image_url": url}
                 detail = src.get("detail") if isinstance(src, dict) else None
                 if detail:
                     part["detail"] = detail
@@ -292,14 +293,14 @@ def _to_responses_content(content: Any, *, role: str) -> List[Dict[str, Any]]:
 
 
 def parse_responses_tools(
-    tools: Optional[List[Dict[str, Any]]],
-) -> List[Dict[str, Any]]:
+    tools: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
     """Convert Chat-Completions tool definitions to the flat Responses shape.
 
     Chat Completions nests the function under ``function``; Responses keeps
     ``name`` / ``description`` / ``parameters`` at the top level.
     """
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for t in tools or []:
         if not isinstance(t, dict):
             continue
@@ -324,7 +325,7 @@ def parse_responses_tools(
         name = str(fn.get("name") or "")
         if not name:
             continue
-        entry: Dict[str, Any] = {
+        entry: dict[str, Any] = {
             "type": "function",
             "name": name,
             "description": fn.get("description") or "",
@@ -337,26 +338,26 @@ def parse_responses_tools(
 
 
 def to_responses_request(
-    messages: Iterable[Dict[str, Any]],
+    messages: Iterable[dict[str, Any]],
     *,
     model: str,
     max_output_tokens: int = 0,
-    tools: Optional[List[Dict[str, Any]]] = None,
-    reasoning: Optional[Dict[str, Any]] = None,
-    temperature: Optional[float] = None,
-    top_p: Optional[float] = None,
-    tool_choice: Optional[Any] = None,
+    tools: list[dict[str, Any]] | None = None,
+    reasoning: dict[str, Any] | None = None,
+    temperature: float | None = None,
+    top_p: float | None = None,
+    tool_choice: Any | None = None,
     stream: bool = False,
-    extra_body: Optional[Dict[str, Any]] = None,
+    extra_body: dict[str, Any] | None = None,
     include_reasoning: bool = True,
     store: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build a full Responses API request body."""
     items, instructions = build_responses_input(
         messages, include_reasoning=include_reasoning
     )
 
-    params: Dict[str, Any] = {"model": model, "input": items}
+    params: dict[str, Any] = {"model": model, "input": items}
     if instructions:
         params["instructions"] = instructions
     if max_output_tokens and int(max_output_tokens) > 0:
@@ -391,14 +392,14 @@ def to_responses_request(
 # response: Responses -> Chat Completions shape
 # ---------------------------------------------------------------------------
 
-def responses_usage_to_openai(usage: Any) -> Dict[str, Any]:
+def responses_usage_to_openai(usage: Any) -> dict[str, Any]:
     """Map Responses ``usage`` onto the Chat Completions usage shape."""
     if not isinstance(usage, dict):
         return {}
     input_tokens = usage.get("input_tokens")
     output_tokens = usage.get("output_tokens")
     total = usage.get("total_tokens")
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     if input_tokens is not None:
         out["prompt_tokens"] = input_tokens
     if output_tokens is not None:
@@ -415,7 +416,7 @@ def responses_usage_to_openai(usage: Any) -> Dict[str, Any]:
     return out
 
 
-def strip_reasoning_items(params: Dict[str, Any]) -> Dict[str, Any]:
+def strip_reasoning_items(params: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of ``params`` with all ``reasoning`` input items removed.
 
     OpenAI rejects a Responses request whose ``input`` drops a reasoning item
@@ -454,7 +455,7 @@ def is_missing_reasoning_item_error(status: int, body: str) -> bool:
     )
 
 
-def parse_responses_response(data: Dict[str, Any]) -> Dict[str, Any]:
+def parse_responses_response(data: dict[str, Any]) -> dict[str, Any]:
     """Convert a Responses API payload into the Chat Completions shape.
 
     The result mimics ``{"choices": [{"message": {...}}], "usage": {...}}``
@@ -464,9 +465,9 @@ def parse_responses_response(data: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("Responses payload is not an object")
 
-    content_parts: List[str] = []
-    reasoning_parts: List[str] = []
-    tool_calls: List[Dict[str, Any]] = []
+    content_parts: list[str] = []
+    reasoning_parts: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
 
     for item in data.get("output") or []:
         if not isinstance(item, dict):
@@ -508,7 +509,7 @@ def parse_responses_response(data: Dict[str, Any]) -> Dict[str, Any]:
                 }
             )
 
-    message: Dict[str, Any] = {
+    message: dict[str, Any] = {
         "role": "assistant",
         "content": "".join(content_parts),
     }
@@ -519,7 +520,7 @@ def parse_responses_response(data: Dict[str, Any]) -> Dict[str, Any]:
 
     usage = responses_usage_to_openai(data.get("usage"))
 
-    out: Dict[str, Any] = {
+    out: dict[str, Any] = {
         "id": data.get("id") or "",
         "object": "response",
         "model": data.get("model") or "",
@@ -544,7 +545,7 @@ def parse_responses_response(data: Dict[str, Any]) -> Dict[str, Any]:
 
 def iter_responses_stream(
     lines: Iterable[str],
-) -> Iterator[Dict[str, Any]]:
+) -> Iterator[dict[str, Any]]:
     """Parse a Responses SSE stream into Chat-Completions-shaped deltas.
 
     Yields the same dict shapes the existing ``stream()`` generator produces:
@@ -556,10 +557,10 @@ def iter_responses_stream(
 
     Raises ``RuntimeError`` on ``response.failed``.
     """
-    content_parts: List[str] = []
-    reasoning_parts: List[str] = []
-    tool_calls: List[Dict[str, Any]] = []
-    usage: Dict[str, Any] = {}
+    content_parts: list[str] = []
+    reasoning_parts: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
+    usage: dict[str, Any] = {}
     status = "completed"
 
     for raw_line in lines:
@@ -609,7 +610,7 @@ def iter_responses_stream(
                 idx = len(tool_calls)
                 call_id = str(item.get("call_id") or item.get("id") or "")
                 name = str(item.get("name") or "")
-                slot: Dict[str, Any] = {
+                slot: dict[str, Any] = {
                     "index": idx,
                     "id": call_id,
                     "type": "function",
@@ -675,7 +676,7 @@ def iter_responses_stream(
                 f"Responses stream error: {json.dumps(event.get('message') or event)[:1200]}"
             )
 
-    metadata: Dict[str, Any] = {"status": status}
+    metadata: dict[str, Any] = {"status": status}
     if usage:
         metadata["usage"] = usage
     if reasoning_parts:
@@ -699,8 +700,8 @@ def iter_responses_stream(
     }
 
 
-def _content_from_response(resp: Dict[str, Any]) -> List[str]:
-    parts: List[str] = []
+def _content_from_response(resp: dict[str, Any]) -> list[str]:
+    parts: list[str] = []
     for item in resp.get("output") or []:
         if not isinstance(item, dict) or item.get("type") != "message":
             continue
@@ -711,10 +712,10 @@ def _content_from_response(resp: Dict[str, Any]) -> List[str]:
 
 
 def _find_tool_slot(
-    tool_calls: List[Dict[str, Any]],
+    tool_calls: list[dict[str, Any]],
     item_id: Any,
-    event: Dict[str, Any],
-) -> Optional[Dict[str, Any]]:
+    event: dict[str, Any],
+) -> dict[str, Any] | None:
     """Locate the tool-call slot an arguments delta belongs to."""
     if not tool_calls:
         return None
@@ -729,9 +730,9 @@ def _find_tool_slot(
     return None
 
 
-def _ensure_last_slot(tool_calls: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _ensure_last_slot(tool_calls: list[dict[str, Any]]) -> dict[str, Any]:
     if not tool_calls:
-        slot: Dict[str, Any] = {
+        slot: dict[str, Any] = {
             "index": 0,
             "id": "",
             "type": "function",

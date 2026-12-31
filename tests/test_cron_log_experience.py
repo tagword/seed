@@ -6,7 +6,6 @@ Covers:
   - `save_cron_job` persists the `log_experience` field through the whitelist.
   - `cron_status_for_ui` surfaces `log_experience` for the frontend.
 """
-import pytest
 
 from seed.integrations import cron_sched
 
@@ -53,7 +52,7 @@ def test_experience_disabled_unknown_job(monkeypatch, tmp_path):
 
 def test_save_cron_job_persists_log_experience(monkeypatch, tmp_path):
     """save_cron_job must keep the log_experience flag through its whitelist."""
-    p = _write_tmp_config(monkeypatch, tmp_path, [])
+    _write_tmp_config(monkeypatch, tmp_path, [])
     # avoid actually reloading the scheduler in this unit test
     monkeypatch.setattr(cron_sched, "reload_cron_scheduler", lambda: None)
 
@@ -70,7 +69,7 @@ def test_save_cron_job_persists_log_experience(monkeypatch, tmp_path):
 
 def test_save_cron_job_default_log_experience_true(monkeypatch, tmp_path):
     """save_cron_job without log_experience => field absent (defaults to enabled)."""
-    p = _write_tmp_config(monkeypatch, tmp_path, [])
+    _write_tmp_config(monkeypatch, tmp_path, [])
     monkeypatch.setattr(cron_sched, "reload_cron_scheduler", lambda: None)
 
     cron_sched.save_cron_job({"id": "job-plain", "prompt": "x", "cron": "0 8 * * *"})

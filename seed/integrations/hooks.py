@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import subprocess
-from typing import Any, Dict, Optional
+from typing import Any
 
 from seed.core.env_access import HOOKS_ENABLED, env_truthy
 from seed.integrations.hooks_config import HookEntry, hooks_for_event
@@ -18,7 +18,7 @@ def hooks_globally_enabled() -> bool:
     return env_truthy(*HOOKS_ENABLED, default="1")
 
 
-def dispatch_hooks(event: str, payload: Optional[Dict[str, Any]] = None) -> None:
+def dispatch_hooks(event: str, payload: dict[str, Any] | None = None) -> None:
     """Run all enabled hooks for ``event`` (best-effort, never raises)."""
     if not hooks_globally_enabled():
         return
@@ -30,7 +30,7 @@ def dispatch_hooks(event: str, payload: Optional[Dict[str, Any]] = None) -> None
             logger.exception("hook %s failed", entry.id)
 
 
-def _run_hook(entry: HookEntry, event: str, payload: Dict[str, Any]) -> None:
+def _run_hook(entry: HookEntry, event: str, payload: dict[str, Any]) -> None:
     env = dict(os.environ)
     env["SEED_HOOK_EVENT"] = event
     env["SEED_HOOK_HOOK_ID"] = entry.id

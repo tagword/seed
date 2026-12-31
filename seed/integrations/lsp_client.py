@@ -9,7 +9,7 @@ import os
 import subprocess
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from seed.core.env_access import LSP_ENABLED, env_truthy
 from seed.integrations.lsp_config import LSPServerConfig
@@ -29,10 +29,10 @@ class LSPStdioSession:
     def __init__(self, cfg: LSPServerConfig, root_uri: str):
         self.cfg = cfg
         self.root_uri = root_uri
-        self._proc: Optional[subprocess.Popen[str]] = None
+        self._proc: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()
         self._req_id = 0
-        self._version: Dict[str, int] = {}
+        self._version: dict[str, int] = {}
         self._ready = False
 
     def close(self) -> None:
@@ -46,7 +46,7 @@ class LSPStdioSession:
         if not self._proc or not self._proc.stdout:
             raise LSPError("LSP not running")
         stream = self._proc.stdout
-        box: list[Optional[str]] = [None]
+        box: list[str | None] = [None]
 
         def _read() -> None:
             box[0] = stream.readline()
@@ -60,13 +60,13 @@ class LSPStdioSession:
             raise LSPError("LSP stdout closed")
         return box[0]
 
-    def _write(self, msg: Dict[str, Any]) -> None:
+    def _write(self, msg: dict[str, Any]) -> None:
         if not self._proc or not self._proc.stdin:
             raise LSPError("LSP not running")
         self._proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
         self._proc.stdin.flush()
 
-    def _request(self, method: str, params: Dict[str, Any], *, timeout: float = 45.0) -> Any:
+    def _request(self, method: str, params: dict[str, Any], *, timeout: float = 45.0) -> Any:
         self._req_id += 1
         rid = self._req_id
         self._write({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
@@ -80,7 +80,7 @@ class LSPStdioSession:
                     raise LSPError(str(msg["error"]))
                 return msg.get("result")
 
-    def _notify(self, method: str, params: Dict[str, Any]) -> None:
+    def _notify(self, method: str, params: dict[str, Any]) -> None:
         self._write({"jsonrpc": "2.0", "method": method, "params": params})
 
     def _ensure_started(self) -> None:
@@ -133,7 +133,7 @@ class LSPStdioSession:
             },
         )
 
-    def definition(self, filepath: Path, line: int, character: int) -> List[Dict[str, Any]]:
+    def definition(self, filepath: Path, line: int, character: int) -> list[dict[str, Any]]:
         with self._lock:
             self._ensure_started()
             text = filepath.read_text(encoding="utf-8", errors="replace")
@@ -153,7 +153,7 @@ class LSPStdioSession:
             return [r for r in result if isinstance(r, dict)]
         return []
 
-    def diagnostics_pull(self, filepath: Path) -> List[Dict[str, Any]]:
+    def diagnostics_pull(self, filepath: Path) -> list[dict[str, Any]]:
         with self._lock:
             self._ensure_started()
             text = filepath.read_text(encoding="utf-8", errors="replace")
@@ -177,7 +177,7 @@ class LSPStdioSession:
         return []
 
 
-_sessions: Dict[str, LSPStdioSession] = {}
+_sessions: dict[str, LSPStdioSession] = {}
 _sessions_lock = threading.Lock()
 
 
@@ -198,7 +198,7 @@ def reset_lsp_sessions() -> None:
         _sessions.clear()
 
 
-def format_location(loc: Dict[str, Any]) -> str:
+def format_location(loc: dict[str, Any]) -> str:
     uri = str(loc.get("uri") or "")
     rng = loc.get("range") or {}
     start = rng.get("start") or {}
@@ -208,7 +208,7 @@ def format_location(loc: Dict[str, Any]) -> str:
     return f"{path}:{line}:{col}"
 
 
-def pyright_cli_diagnostics(filepath: Path, *, cwd: Optional[Path] = None) -> Tuple[bool, str]:
+def pyright_cli_diagnostics(filepath: Path, *, cwd: Path | None = None) -> tuple[bool, str]:
     """Fallback diagnostics via ``pyright --outputjson`` if on PATH."""
     import shlex
 

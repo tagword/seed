@@ -1,7 +1,6 @@
 """Tests for chained compact persistence and projection mapping."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from unittest.mock import MagicMock
 

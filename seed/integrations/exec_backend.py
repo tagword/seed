@@ -10,6 +10,7 @@ Env (``CODEAGENT_*`` aliases honored):
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -20,7 +21,6 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, Tuple
 
 from seed.core.env_access import (
     EXEC_BACKEND,
@@ -72,7 +72,7 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
-def _load_task_meta(task_id: str, cwd: Path) -> Optional[dict]:
+def _load_task_meta(task_id: str, cwd: Path) -> dict | None:
     p = _task_meta_path(task_id, cwd)
     if not p.is_file():
         return None
@@ -101,7 +101,7 @@ def _compute_task_status(meta: dict) -> str:
     return "unknown"
 
 
-def detach_task_status(task_id: str, cwd: Optional[str] = None) -> str:
+def detach_task_status(task_id: str, cwd: str | None = None) -> str:
     """Return human-readable status of a detached task."""
     work = _resolve_cwd(cwd)
     meta = _load_task_meta(task_id, work)
@@ -122,7 +122,7 @@ def detach_task_status(task_id: str, cwd: Optional[str] = None) -> str:
 
 
 def detach_task_log(
-    task_id: str, tail: int = 20, cwd: Optional[str] = None
+    task_id: str, tail: int = 20, cwd: str | None = None
 ) -> str:
     """Return tail of combined log for a detached task."""
     work = _resolve_cwd(cwd)
@@ -143,7 +143,7 @@ def detach_task_log(
         return f"Task {task_id}: error reading log: {e}"
 
 
-def detach_task_stop(task_id: str, cwd: Optional[str] = None) -> str:
+def detach_task_stop(task_id: str, cwd: str | None = None) -> str:
     """Stop (kill) a detached task."""
     work = _resolve_cwd(cwd)
     meta = _load_task_meta(task_id, work)
@@ -167,10 +167,8 @@ def detach_task_stop(task_id: str, cwd: Optional[str] = None) -> str:
                     break
                 time.sleep(1)
             else:
-                try:
+                with contextlib.suppress(ProcessLookupError):
                     os.killpg(os.getpgid(pid), signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
         meta["status"] = "killed"
         _save_task_meta(meta, task_id, work)
         return f"Task {task_id} (PID {pid}): stopped"
@@ -182,7 +180,7 @@ def detach_task_stop(task_id: str, cwd: Optional[str] = None) -> str:
         return f"Task {task_id}: error stopping: {e}"
 
 
-def detach_task_list(cwd: Optional[str] = None) -> str:
+def detach_task_list(cwd: str | None = None) -> str:
     """List all tracked detached tasks."""
     work = _resolve_cwd(cwd)
     td = _tasks_dir(work)
@@ -203,7 +201,7 @@ def detach_task_list(cwd: Optional[str] = None) -> str:
     return "Tasks:\n" + "\n".join(lines)
 
 
-def _resolve_cwd(cwd: Optional[str]) -> Path:
+def _resolve_cwd(cwd: str | None) -> Path:
     if cwd and str(cwd).strip():
         return Path(cwd).expanduser().resolve()
     return Path.cwd().resolve()
@@ -248,9 +246,9 @@ def run_shell(
     command: str,
     *,
     timeout: int = 30,
-    cwd: Optional[str] = None,
+    cwd: str | None = None,
     detach: bool = False,
-) -> Tuple[int, str]:
+) -> tuple[int, str]:
     """
     Run a shell command. Returns ``(returncode, combined_output)``.
 
@@ -279,7 +277,7 @@ def _windows_no_window_kwargs() -> dict:
     return {"startupinfo": si, "creationflags": 0x08000000}
 
 
-def _run_local(command: str, timeout: int, cwd: Path, detach: bool = False) -> Tuple[int, str]:
+def _run_local(command: str, timeout: int, cwd: Path, detach: bool = False) -> tuple[int, str]:
     if detach:
         # Detached background execution: spawn with log capture
         task_id = uuid.uuid4().hex[:12]
@@ -300,28 +298,24 @@ def _run_local(command: str, timeout: int, cwd: Path, detach: bool = False) -> T
         _save_task_meta(meta, task_id, cwd)
 
         # Open combined log as a real file (Popen needs fileno())
-        combined_f = open(combined_path, "w", buffering=1, encoding="utf-8")
+        with open(combined_path, "w", buffering=1, encoding="utf-8") as combined_f:
+            kwargs: dict = {
+                "stdout": combined_f,
+                "stderr": subprocess.STDOUT,
+                "stdin": subprocess.DEVNULL,
+                "close_fds": True,
+            }
+            if os.name == "nt":
+                kwargs["startupinfo"] = _windows_no_window_kwargs()["startupinfo"]
+                kwargs["creationflags"] = 0x08000000 | 0x00000200
+            else:
+                kwargs["start_new_session"] = True
 
-        kwargs: dict = {
-            "stdout": combined_f,
-            "stderr": subprocess.STDOUT,
-            "stdin": subprocess.DEVNULL,
-            "close_fds": True,
-        }
-        if os.name == "nt":
-            kwargs["startupinfo"] = _windows_no_window_kwargs()["startupinfo"]
-            kwargs["creationflags"] = 0x08000000 | 0x00000200
-        else:
-            kwargs["start_new_session"] = True
-
-        proc = subprocess.Popen(command, shell=True, cwd=str(cwd), **kwargs)
+            proc = subprocess.Popen(command, shell=True, cwd=str(cwd), **kwargs)
 
         # Update meta with pid BEFORE starting monitor thread (avoid race)
         meta["pid"] = proc.pid
         _save_task_meta(meta, task_id, cwd)
-
-        # Close our handle (child process has its own copy via fork)
-        combined_f.close()
 
         # Spawn a daemon thread to record exit code when process finishes
         def _monitor(p: subprocess.Popen, tid: str, wd: Path) -> None:
@@ -365,7 +359,7 @@ def _run_local(command: str, timeout: int, cwd: Path, detach: bool = False) -> T
         return -1, f"Error executing command: {e}"
 
 
-def _run_docker(command: str, timeout: int, cwd: Path, detach: bool = False) -> Tuple[int, str]:
+def _run_docker(command: str, timeout: int, cwd: Path, detach: bool = False) -> tuple[int, str]:
     if not docker_available():
         return -2, "Docker is not available"
 

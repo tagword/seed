@@ -1,33 +1,33 @@
 from __future__ import annotations
 
 from contextvars import ContextVar, Token
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable
 
-_EMITTER: ContextVar[Optional[Callable[[Dict[str, Any]], None]]] = ContextVar(
+_EMITTER: ContextVar[Callable[[dict[str, Any]], None] | None] = ContextVar(
     "seed_chat_event_emitter",
     default=None,
 )
-_CURRENT_TOOL: ContextVar[Optional[Dict[str, Any]]] = ContextVar(
+_CURRENT_TOOL: ContextVar[dict[str, Any] | None] = ContextVar(
     "seed_current_tool_context",
     default=None,
 )
-_CANCEL_CHECKER: ContextVar[Optional[Callable[[], bool]]] = ContextVar(
+_CANCEL_CHECKER: ContextVar[Callable[[], bool] | None] = ContextVar(
     "seed_chat_cancel_checker",
     default=None,
 )
 
 
 def set_chat_event_emitter(
-    emitter: Optional[Callable[[Dict[str, Any]], None]]
-) -> Token[Optional[Callable[[Dict[str, Any]], None]]]:
+    emitter: Callable[[dict[str, Any]], None] | None
+) -> Token[Callable[[dict[str, Any]], None] | None]:
     return _EMITTER.set(emitter)
 
 
-def reset_chat_event_emitter(token: Token[Optional[Callable[[Dict[str, Any]], None]]]) -> None:
+def reset_chat_event_emitter(token: Token[Callable[[dict[str, Any]], None] | None]) -> None:
     _EMITTER.reset(token)
 
 
-def emit_chat_event(event: Dict[str, Any]) -> None:
+def emit_chat_event(event: dict[str, Any]) -> None:
     emitter = _EMITTER.get()
     if not emitter:
         return
@@ -37,26 +37,26 @@ def emit_chat_event(event: Dict[str, Any]) -> None:
         return
 
 
-def set_current_tool_context(ctx: Optional[Dict[str, Any]]) -> Token[Optional[Dict[str, Any]]]:
+def set_current_tool_context(ctx: dict[str, Any] | None) -> Token[dict[str, Any] | None]:
     return _CURRENT_TOOL.set(ctx)
 
 
-def reset_current_tool_context(token: Token[Optional[Dict[str, Any]]]) -> None:
+def reset_current_tool_context(token: Token[dict[str, Any] | None]) -> None:
     _CURRENT_TOOL.reset(token)
 
 
-def get_current_tool_context() -> Optional[Dict[str, Any]]:
+def get_current_tool_context() -> dict[str, Any] | None:
     ctx = _CURRENT_TOOL.get()
     return dict(ctx) if isinstance(ctx, dict) else None
 
 
 def set_chat_cancel_checker(
-    checker: Optional[Callable[[], bool]]
-) -> Token[Optional[Callable[[], bool]]]:
+    checker: Callable[[], bool] | None
+) -> Token[Callable[[], bool] | None]:
     return _CANCEL_CHECKER.set(checker)
 
 
-def reset_chat_cancel_checker(token: Token[Optional[Callable[[], bool]]]) -> None:
+def reset_chat_cancel_checker(token: Token[Callable[[], bool] | None]) -> None:
     _CANCEL_CHECKER.reset(token)
 
 

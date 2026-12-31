@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from seed.core import env_access as _ea
 from seed.core.llm_sess import persist_chat_session
@@ -33,12 +33,10 @@ def _is_user_content_session_title_nudge(content: str) -> bool:
         return True
     if t.startswith(_AUTO_CONTINUE_PLAYBOOK_PREFIX):
         return True
-    if t.startswith(_AUTO_CONTINUE_STRATEGY_TRIGGER):
-        return True
-    return False
+    return bool(t.startswith(_AUTO_CONTINUE_STRATEGY_TRIGGER))
 
 
-def _skip_message_for_session_title(m: Dict[str, Any]) -> bool:
+def _skip_message_for_session_title(m: dict[str, Any]) -> bool:
     if not isinstance(m, dict) or m.get("role") != "user":
         return False
     if m.get("_skip_session_title") or m.get("skip_session_title"):
@@ -57,9 +55,9 @@ def _strip_assistant_noise_for_title(text: str) -> str:
     return t
 
 
-def _user_context_for_title(messages: List[Dict[str, Any]], *, max_msgs: int = 4, max_chars: int = 200) -> str:
+def _user_context_for_title(messages: list[dict[str, Any]], *, max_msgs: int = 4, max_chars: int = 200) -> str:
     """标题只依据用户原话，避免助手正文/思维链污染。"""
-    users: List[str] = []
+    users: list[str] = []
     for m in reversed(messages or []):
         if not isinstance(m, dict) or m.get("role") != "user":
             continue
@@ -79,7 +77,7 @@ def _user_context_for_title(messages: List[Dict[str, Any]], *, max_msgs: int = 4
     return "\n".join(f"用户: {u}" for u in users)
 
 
-def _fallback_title_from_users(messages: List[Dict[str, Any]], max_chars: int = 36) -> Optional[str]:
+def _fallback_title_from_users(messages: list[dict[str, Any]], max_chars: int = 36) -> str | None:
     for m in reversed(messages or []):
         if not isinstance(m, dict) or m.get("role") != "user":
             continue
@@ -104,9 +102,7 @@ def _title_looks_like_thinking_or_cot(title: str) -> bool:
         return True
     if re.match(r"^\d+\.\s*\*+", s):
         return True
-    if s.startswith("**") and "analyze" in low[:80]:
-        return True
-    return False
+    return bool(s.startswith("**") and "analyze" in low[:80])
 
 
 def _sanitize_title(raw: str, max_chars: int) -> str:
@@ -118,7 +114,7 @@ def _sanitize_title(raw: str, max_chars: int) -> str:
     return s
 
 
-def llm_generate_display_title(llm: Any, session: Session) -> Optional[str]:
+def llm_generate_display_title(llm: Any, session: Session) -> str | None:
     from seed.core.llm_exec import LLMError
 
     ctx = _user_context_for_title(session.messages or [])

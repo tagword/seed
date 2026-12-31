@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import logging
 import os
 import re
+from collections.abc import Generator, Iterator
+from typing import Any
+
 import requests
-from typing import Any, Dict, Generator, Iterator, List, Optional, Tuple
 
 from seed.core import env_access as _ea
 
@@ -17,22 +20,22 @@ class LLMAPIExecutor:
     """
     Executes LLM calls via OpenAI-compatible API.
     """
-    
+
     def __init__(
         self,
-        baseURL: str,
+        baseURL: str,  # noqa: N803 - public ctor kwarg, used by many call sites
         model: str,
-        maxOutputTokens: int = 8192,
+        maxOutputTokens: int = 8192,  # noqa: N803
         temperature: float = 0.7,
-        topP: float = 0.95,
-        topK: int = 40,
-        api_key: Optional[str] = None,
-        auth_scheme: Optional[str] = None,
-        provider: Optional[str] = None,
+        topP: float = 0.95,  # noqa: N803
+        topK: int = 40,  # noqa: N803
+        api_key: str | None = None,
+        auth_scheme: str | None = None,
+        provider: str | None = None,
     ):
         """
         Initialize LLM API executor.
-        
+
         Args:
             baseURL: API base URL (OpenAI-compatible, e.g., https://api.openai.com/v1)
             model: Model name to use
@@ -57,7 +60,7 @@ class LLMAPIExecutor:
         self.maxOutputTokens = int(
             _ea.pick_default(str(maxOutputTokens), *_ea.LLM_MAX_TOKENS)
         )
-        from seed.core.model_providers import resolve_chat_protocol, apply_provider_chat_headers
+        from seed.core.model_providers import apply_provider_chat_headers, resolve_chat_protocol
 
         self.provider = (provider or "").strip()
         self.chat_protocol = resolve_chat_protocol(
@@ -99,8 +102,8 @@ class LLMAPIExecutor:
         return f"{self.baseURL}/chat/completions"
 
     def _stream_openai_responses(
-        self, params: Dict[str, Any]
-    ) -> Iterator[Dict[str, Any]]:
+        self, params: dict[str, Any]
+    ) -> Iterator[dict[str, Any]]:
         """Stream a Responses-API request and yield Chat-Completions-shaped events.
 
         The Responses SSE protocol emits typed events (``response.output_text
@@ -133,7 +136,8 @@ class LLMAPIExecutor:
             try:
                 from seed.core.chat_events import is_chat_cancelled
             except Exception:
-                is_chat_cancelled = lambda: False  # type: ignore[assignment, misc]
+                def is_chat_cancelled():
+                    return False  # type: ignore[assignment, misc]
 
             def _lines() -> Iterator[str]:
                 for line in resp.iter_lines(decode_unicode=True):
@@ -186,11 +190,9 @@ class LLMAPIExecutor:
             raise LLMError(f"Unexpected API stream response: {e}", original_error=e)
         finally:
             if resp is not None:
-                try:
+                with contextlib.suppress(Exception):
                     resp.close()
-                except Exception:
-                    pass
-    
+
 
 
 
@@ -209,8 +211,8 @@ def _requests_proxies_for(url: str):
 
 
 def _responses_reasoning_fallback(
-    status: int, body: str, params: Dict[str, Any]
-) -> Optional[Dict[str, Any]]:
+    status: int, body: str, params: dict[str, Any]
+) -> dict[str, Any] | None:
     """Retry hook for the Responses protocol: drop reasoning items and retry.
 
     OpenAI rejects a request whose ``input`` omits a reasoning item that
@@ -239,12 +241,12 @@ def _responses_reasoning_fallback(
 def _post_chat(
     url: str,
     *,
-    headers: Dict[str, str],
-    params: Dict[str, Any],
+    headers: dict[str, str],
+    params: dict[str, Any],
     stream: bool = False,
-    base_url: Optional[str] = None,
-    retry_transform: Optional[Any] = None,
-) -> "requests.Response":
+    base_url: str | None = None,
+    retry_transform: Any | None = None,
+) -> requests.Response:
     """POST a chat request, correcting known parameter incompatibilities once.
 
     A 400 caused by an unsupported parameter costs no tokens, so one corrective
@@ -259,8 +261,8 @@ def _post_chat(
     """
     from seed.core.model_providers import fix_params_from_error
 
-    def _send() -> "requests.Response":
-        kwargs: Dict[str, Any] = {
+    def _send() -> requests.Response:
+        kwargs: dict[str, Any] = {
             "headers": headers,
             "json": params,
             "timeout": 120,
@@ -300,27 +302,25 @@ def _post_chat(
         resp.status_code,
         ", ".join(fixes),
     )
-    try:
+    with contextlib.suppress(Exception):
         resp.close()
-    except Exception:  # noqa: BLE001
-        pass
     return _send()
 
 
 def generate(
     self,
-    messages: List[Dict[str, Any]],
-    tools: Optional[List[Dict[str, Any]]] = None,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
     max_turns: int = 1,
-    temperature: Optional[float] = None,
+    temperature: float | None = None,
     temperature_reset: bool = False,
-    max_tokens: Optional[int] = None,
-    enable_thinking: Optional[bool] = None,
-    reasoning_effort: Optional[str] = None,
-) -> Tuple[str, Dict[str, Any]]:
+    max_tokens: int | None = None,
+    enable_thinking: bool | None = None,
+    reasoning_effort: str | None = None,
+) -> tuple[str, dict[str, Any]]:
     """
     Generate response from LLM.
-    
+
     Args:
         messages: List of messages in OpenAI format
         tools: Optional list of tool definitions
@@ -328,7 +328,7 @@ def generate(
         temperature: Override temperature for this call
         temperature_reset: Whether to reset temperature after first turn
         max_tokens: If set, cap completion tokens for this call only
-    
+
     Returns:
         Tuple of (content, metadata including tool_calls)
     """
@@ -337,7 +337,7 @@ def generate(
     api_messages = _openai_chat_messages(
         messages, base_url=self.baseURL, chat_protocol=self.chat_protocol
     )
-    params: Dict[str, Any] = {
+    params: dict[str, Any] = {
         "model": self.model,
         "messages": copy.deepcopy(api_messages),
         "max_tokens": eff_max,
@@ -353,7 +353,7 @@ def generate(
         params["tool_choice"] = "auto"
 
     # --- Reasoning separation (provider-specific) -----
-    extra_body: Dict[str, Any] = {}
+    extra_body: dict[str, Any] = {}
     # Resolve enable_thinking from caller arg or env.
     if enable_thinking is None:
         env_val = _ea.pick_default("1", *_ea.LLM_ENABLE_THINKING)
@@ -630,13 +630,13 @@ def generate(
 
 def generate_stream(
     self,
-    messages: List[Dict[str, Any]],
-    tools: Optional[List[Dict[str, Any]]] = None,
-    temperature: Optional[float] = None,
-    max_tokens: Optional[int] = None,
-    enable_thinking: Optional[bool] = None,
-    reasoning_effort: Optional[str] = None,
-) -> Generator[Dict[str, Any], None, None]:
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    enable_thinking: bool | None = None,
+    reasoning_effort: str | None = None,
+) -> Generator[dict[str, Any], None, None]:
     """Stream response from LLM, yielding SSE chunks as they arrive.
 
     Each yielded dict has ``type``:
@@ -652,7 +652,7 @@ def generate_stream(
     api_messages = _openai_chat_messages(
         messages, base_url=self.baseURL, chat_protocol=self.chat_protocol
     )
-    params: Dict[str, Any] = {
+    params: dict[str, Any] = {
         "model": self.model,
         "messages": copy.deepcopy(api_messages),
         "max_tokens": eff_max,
@@ -669,7 +669,7 @@ def generate_stream(
         params["tool_choice"] = "auto"
 
     # Reasoning / thinking params (same logic as generate())
-    extra_body: Dict[str, Any] = {}
+    extra_body: dict[str, Any] = {}
     if enable_thinking is None:
         env_val = _ea.pick_default("1", *_ea.LLM_ENABLE_THINKING)
         resolved_thinking = env_val.lower() not in ("0", "false", "no", "")
@@ -708,7 +708,6 @@ def generate_stream(
         apply_max_tokens_param,
         get_max_tokens,
         sanitize_chat_params,
-        set_max_tokens,
     )
 
     if self.chat_protocol not in ("minimax_anthropic", "openai_responses"):
@@ -764,10 +763,10 @@ def generate_stream(
                 f"LLM HTTP {resp.status_code} for {self._get_completion_url()}: {snippet}"
             )
 
-        content_parts: List[str] = []
-        reasoning_parts: List[str] = []
-        tool_calls_accum: List[Dict[str, Any]] = []
-        usage: Dict[str, Any] = {}
+        content_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tool_calls_accum: list[dict[str, Any]] = []
+        usage: dict[str, Any] = {}
 
         # 强制 UTF-8 解码，兼容部分 SSE 服务端未返回 charset=utf-8 的情况
         resp.encoding = "utf-8"
@@ -775,7 +774,8 @@ def generate_stream(
         try:
             from seed.core.chat_events import is_chat_cancelled
         except Exception:
-            is_chat_cancelled = lambda: False  # type: ignore[assignment, misc]
+            def is_chat_cancelled():
+                return False  # type: ignore[assignment, misc]
 
         for line in resp.iter_lines(decode_unicode=True):
             if is_chat_cancelled():
@@ -790,7 +790,7 @@ def generate_stream(
             except json.JSONDecodeError:
                 continue
 
-            # usage may appear in final chunk (sglang-style) or separate key — 
+            # usage may appear in final chunk (sglang-style) or separate key —
             # must extract BEFORE `if not choices: continue` so we don't lose it.
             raw_usage = chunk.get("usage")
             if raw_usage:
@@ -873,18 +873,16 @@ def generate_stream(
         raise LLMError(f"Unexpected API stream response: {e}", original_error=e)
     finally:
         if resp is not None:
-            try:
+            with contextlib.suppress(Exception):
                 resp.close()
-            except Exception:
-                pass
 
 def count_tokens(self, text: str) -> int:
     """
     Estimate token count (simple approximation).
-    
+
     Args:
         text: Text to estimate tokens for
-        
+
     Returns:
         Approximate token count
     """
@@ -905,7 +903,7 @@ def ensure_llm_executor_methods() -> None:
 ensure_llm_executor_methods()
 
 
-def _is_deepseek_url(base_url: Optional[str] = None) -> bool:
+def _is_deepseek_url(base_url: str | None = None) -> bool:
     """
     Legacy URL heuristic; prefer explicit ``provider`` / ``chat_protocol`` on executor.
     """
@@ -915,11 +913,11 @@ def _is_deepseek_url(base_url: Optional[str] = None) -> bool:
 
 
 def _openai_chat_messages(
-    messages: List[Dict[str, Any]],
+    messages: list[dict[str, Any]],
     *,
-    base_url: Optional[str] = None,
-    chat_protocol: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    base_url: str | None = None,
+    chat_protocol: str | None = None,
+) -> list[dict[str, Any]]:
     """
     Strip non-API keys (e.g. ``ts``) before POSTing to OpenAI-compatible endpoints.
     """
@@ -952,24 +950,21 @@ def _openai_chat_messages(
         """
         if not isinstance(content, list):
             return content
-        out_parts: List[Dict[str, Any]] = []
+        out_parts: list[dict[str, Any]] = []
         changed = False
         for p in content:
             if not isinstance(p, dict):
                 out_parts.append(p)
                 continue
             ptype = p.get("type")
-            if ptype == "input_text" and isinstance(p.get("text"), str):
-                out_parts.append({"type": "text", "text": p["text"]})
-                changed = True
-            elif ptype == "output_text" and isinstance(p.get("text"), str):
+            if ptype == "input_text" and isinstance(p.get("text"), str) or ptype == "output_text" and isinstance(p.get("text"), str):
                 out_parts.append({"type": "text", "text": p["text"]})
                 changed = True
             elif ptype == "input_image":
                 src = p.get("image_url") or p.get("image")
                 url = src.get("url") if isinstance(src, dict) else (src if isinstance(src, str) else None)
                 detail = src.get("detail") if isinstance(src, dict) else None
-                block: Dict[str, Any] = {"type": "image_url", "image_url": {"url": url or ""}}
+                block: dict[str, Any] = {"type": "image_url", "image_url": {"url": url or ""}}
                 if detail:
                     block["image_url"]["detail"] = detail
                 out_parts.append(block)
@@ -978,7 +973,7 @@ def _openai_chat_messages(
                 src = p.get("video_url") or p.get("video")
                 url = src.get("url") if isinstance(src, dict) else (src if isinstance(src, str) else None)
                 fps = src.get("fps") if isinstance(src, dict) else None
-                vblock: Dict[str, Any] = {"type": "video_url", "video_url": {"url": url or ""}}
+                vblock: dict[str, Any] = {"type": "video_url", "video_url": {"url": url or ""}}
                 if fps is not None:
                     vblock["video_url"]["fps"] = fps
                 out_parts.append(vblock)
@@ -995,13 +990,13 @@ def _openai_chat_messages(
         or resolve_chat_protocol(provider="", base_url=base_url or ""),
         base_url=base_url or "",
     )
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for m in messages:
         if not isinstance(m, dict):
             continue
         role = m.get("role")
         if role == "tool":
-            row: Dict[str, Any] = {"role": "tool"}
+            row: dict[str, Any] = {"role": "tool"}
             if "content" in m:
                 row["content"] = m["content"]
             if m.get("tool_call_id") is not None:
@@ -1062,7 +1057,7 @@ def _openai_chat_messages(
     return out
 
 
-def assistant_toolcall_content_placeholder() -> Optional[str]:
+def assistant_toolcall_content_placeholder() -> str | None:
     """
     当模型在返回 ``tool_calls`` 时把 ``content`` 置空，部分 OpenAI 兼容栈或下游
     会把「空正文 + 工具」误判为异常并中断工具链。用非空占位符可稳定多轮。
@@ -1088,12 +1083,10 @@ def _msg_text_to_str(raw: Any) -> str:
     if isinstance(raw, str):
         return raw
     if isinstance(raw, list):
-        parts: List[str] = []
+        parts: list[str] = []
         for item in raw:
             if isinstance(item, dict):
-                if item.get("type") == "text":
-                    parts.append(str(item.get("text") or ""))
-                elif "text" in item:
+                if item.get("type") == "text" or "text" in item:
                     parts.append(str(item.get("text") or ""))
             elif isinstance(item, str):
                 parts.append(item)
@@ -1121,7 +1114,7 @@ def _strip_think_tags(content: str) -> tuple[str, str]:
     """
     if not content or "<think>" not in content.lower():
         return content, ""
-    parts: List[str] = []
+    parts: list[str] = []
     for m in _THINK_TAG_RE.finditer(content):
         parts.append(m.group(1))
     cleaned = _THINK_TAG_RE.sub("", content).strip()
@@ -1147,7 +1140,7 @@ def _extract_reasoning_details_text(raw: Any) -> str:
     """
     if raw is None:
         return ""
-    pieces: List[str] = []
+    pieces: list[str] = []
     if isinstance(raw, str):
         return raw
     if isinstance(raw, dict):
@@ -1181,14 +1174,14 @@ def _extract_reasoning_details_text(raw: Any) -> str:
 
 
 def _to_minimax_anthropic_request(
-    messages: List[Dict[str, Any]],
+    messages: list[dict[str, Any]],
     *,
     model: str,
     max_tokens: int,
-    tools: Optional[List[Dict[str, Any]]] = None,
+    tools: list[dict[str, Any]] | None = None,
     enable_caching: bool = True,
-    extra_body: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    extra_body: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Convert OpenAI-style chat messages → Anthropic Messages API payload.
 
     Implements MiniMax Anthropic 主动缓存 by tagging the last block of
@@ -1196,8 +1189,8 @@ def _to_minimax_anthropic_request(
     ``cache_control: ephemeral`` (per Anthropic spec).  5 min TTL, auto-renewed
     on subsequent calls.
     """
-    sys_blocks: List[Dict[str, Any]] = []
-    api_messages: List[Dict[str, Any]] = []
+    sys_blocks: list[dict[str, Any]] = []
+    api_messages: list[dict[str, Any]] = []
     for m in messages or []:
         if not isinstance(m, dict):
             continue
@@ -1224,7 +1217,7 @@ def _to_minimax_anthropic_request(
         # user / assistant
         anth_role = "assistant" if role == "assistant" else "user"
         if isinstance(content, list):
-            blocks: List[Dict[str, Any]] = []
+            blocks: list[dict[str, Any]] = []
             for p in content:
                 if not isinstance(p, dict):
                     continue
@@ -1269,11 +1262,10 @@ def _to_minimax_anthropic_request(
                 last["content"] = content_blocks or [{"type": "text", "text": ""}]
 
     # Apply cache_control to the last blocks of system / tools / last message.
-    if enable_caching and api_messages:
-        # 1) system
-        if sys_blocks:
-            sys_blocks[-1]["cache_control"] = {"type": "ephemeral"}
-    payload: Dict[str, Any] = {
+    # 1) system
+    if enable_caching and api_messages and sys_blocks:
+        sys_blocks[-1]["cache_control"] = {"type": "ephemeral"}
+    payload: dict[str, Any] = {
         "model": model,
         "max_tokens": int(max_tokens),
         "messages": api_messages,
@@ -1285,7 +1277,7 @@ def _to_minimax_anthropic_request(
         payload["system"] = [{"type": "text", "text": "", "cache_control": {"type": "ephemeral"}}]
 
     if tools:
-        anth_tools: List[Dict[str, Any]] = []
+        anth_tools: list[dict[str, Any]] = []
         for t in tools:
             if not isinstance(t, dict):
                 continue
@@ -1329,7 +1321,7 @@ def _to_minimax_anthropic_request(
     return payload
 
 
-def _safe_json_loads(s: str) -> Dict[str, Any]:
+def _safe_json_loads(s: str) -> dict[str, Any]:
     try:
         loaded = json.loads(s)
     except (ValueError, TypeError):
@@ -1337,7 +1329,7 @@ def _safe_json_loads(s: str) -> Dict[str, Any]:
     return loaded if isinstance(loaded, dict) else {"_raw": loaded}
 
 
-def _anthropic_image_block(image_url: Any) -> Dict[str, Any]:
+def _anthropic_image_block(image_url: Any) -> dict[str, Any]:
     """Best-effort conversion: pass through URL or data URL."""
     if isinstance(image_url, str):
         return {"type": "image", "source": {"type": "url", "url": image_url}}
@@ -1354,7 +1346,7 @@ def _anthropic_image_block(image_url: Any) -> Dict[str, Any]:
     return {"type": "text", "text": "[unsupported image input]"}
 
 
-def _anthropic_video_block(video_url: Any) -> Dict[str, Any]:
+def _anthropic_video_block(video_url: Any) -> dict[str, Any]:
     """MiniMax accepts video_url on /anthropic/v1/messages (MP4/AVI/MOV/MKV)."""
     if isinstance(video_url, str):
         return {"type": "video", "source": {"type": "url", "url": video_url}}
@@ -1363,16 +1355,16 @@ def _anthropic_video_block(video_url: Any) -> Dict[str, Any]:
     return {"type": "text", "text": "[unsupported video input]"}
 
 
-def _parse_minimax_anthropic_response(data: Dict[str, Any]) -> Dict[str, Any]:
+def _parse_minimax_anthropic_response(data: dict[str, Any]) -> dict[str, Any]:
     """Convert Anthropic Messages response → OpenAI-style chat completion shape
     so the rest of the LLM stack (tool_calls / reasoning extraction) keeps working.
     """
     if not isinstance(data, dict):
         raise LLMError("MiniMax Anthropic response invalid: not a dict")
     content = data.get("content") or []
-    text_parts: List[str] = []
-    thinking_parts: List[str] = []
-    tool_calls: List[Dict[str, Any]] = []
+    text_parts: list[str] = []
+    thinking_parts: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
     for block in content if isinstance(content, list) else []:
         if not isinstance(block, dict):
             continue
@@ -1411,14 +1403,14 @@ def _parse_minimax_anthropic_response(data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def normalize_minimax_usage(usage: Dict[str, Any]) -> Dict[str, Any]:
+def normalize_minimax_usage(usage: dict[str, Any]) -> dict[str, Any]:
     """Backward-compatible alias — prefer ``normalize_chat_usage``."""
     from seed.core.model_providers import normalize_chat_usage
 
     return normalize_chat_usage(usage, chat_protocol="minimax", provider="minimax")
 
 
-MINIMAX_CONTEXT_WINDOWS: Dict[str, int] = {
+MINIMAX_CONTEXT_WINDOWS: dict[str, int] = {
     "MiniMax-M3.1-Flash-Preview": 1_000_000,
     "MiniMax-M3": 1_000_000,
     "MiniMax-M2.7": 204_800,
@@ -1450,22 +1442,22 @@ def _minimax_input_tokens_url(base_url: str) -> str:
 
 
 def _to_minimax_responses_input(
-    messages: List[Dict[str, Any]],
-    tools: Optional[List[Dict[str, Any]]] = None,
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Convert OpenAI-style chat messages to MiniMax Responses API ``input`` items.
 
     Only the fields the input-tokens endpoint needs are populated; the endpoint
     does not actually invoke the model, so we keep the payload small.
     """
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for m in messages or []:
         if not isinstance(m, dict):
             continue
         role = str(m.get("role") or "user")
         content = m.get("content")
         if isinstance(content, list):
-            parts: List[Dict[str, Any]] = []
+            parts: list[dict[str, Any]] = []
             for p in content:
                 if isinstance(p, dict):
                     if p.get("type") == "text":
@@ -1481,7 +1473,7 @@ def _to_minimax_responses_input(
             out.append({"type": "message", "role": role, "content": parts})
         else:
             out.append({"type": "message", "role": role, "content": str(content or "")})
-    out_tools: List[Dict[str, Any]] = []
+    out_tools: list[dict[str, Any]] = []
     if tools:
         for t in tools:
             if not isinstance(t, dict):
@@ -1506,11 +1498,11 @@ def estimate_minimax_tokens(
     api_key: str,
     auth_scheme: str = "Bearer",
     model: str,
-    messages: List[Dict[str, Any]],
-    tools: Optional[List[Dict[str, Any]]] = None,
-    reasoning_effort: Optional[str] = None,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    reasoning_effort: str | None = None,
     timeout: float = 30.0,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Call ``POST /v1/responses/input_tokens`` to estimate prompt size.
 
     Returns ``{"input_tokens": int, "raw": dict}``.  Raises ``LLMError`` on
@@ -1519,7 +1511,7 @@ def estimate_minimax_tokens(
     if not api_key:
         raise LLMError("MiniMax input_tokens estimate requires an API key")
     input_items, out_tools = _to_minimax_responses_input(messages, tools)
-    payload: Dict[str, Any] = {"model": model, "input": input_items}
+    payload: dict[str, Any] = {"model": model, "input": input_items}
     if out_tools:
         payload["tools"] = out_tools
     if reasoning_effort:
@@ -1558,8 +1550,8 @@ def precheck_minimax_context(
     *,
     model: str,
     estimated_input_tokens: int,
-    context_override: Optional[int] = None,
-) -> Optional[str]:
+    context_override: int | None = None,
+) -> str | None:
     """Return an error message if ``estimated_input_tokens`` exceeds the
     model's context window; ``None`` when within budget.
 
@@ -1581,7 +1573,7 @@ def precheck_minimax_context(
     return None
 
 
-def _extract_tool_calls(msg: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _extract_tool_calls(msg: dict[str, Any]) -> list[dict[str, Any]]:
     """Parse tool_calls; tolerate missing ids or oddly-shaped function payloads.
 
     **Argument validation**: ``function.arguments`` must be a non-empty string of
@@ -1600,7 +1592,7 @@ def _extract_tool_calls(msg: Dict[str, Any]) -> List[Dict[str, Any]]:
     raw = msg.get("tool_calls")
     if not raw:
         return []
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for i, tc in enumerate(raw):
         if not isinstance(tc, dict):
             continue
@@ -1658,8 +1650,8 @@ def _extract_tool_calls(msg: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 class LLMError(Exception):
     """Exception raised for LLM API errors"""
-    
-    def __init__(self, message: str, original_error: Optional[Exception] = None):
+
+    def __init__(self, message: str, original_error: Exception | None = None):
         self.message = message
         self.original_error = original_error
         super().__init__(message)
@@ -1667,8 +1659,8 @@ class LLMError(Exception):
 
 
 
-_default_executor: Optional[LLMAPIExecutor] = None
-_executor_env_key: Optional[Tuple[str, str, str, str, str, str]] = None
+_default_executor: LLMAPIExecutor | None = None
+_executor_env_key: tuple[str, str, str, str, str, str] | None = None
 
 
 def _estimate_input_tokens(messages: Any, tools: Any, div: int) -> int:
@@ -1696,13 +1688,13 @@ def _estimate_input_tokens(messages: Any, tools: Any, div: int) -> int:
 
 
 def get_llm_executor(
-    baseURL: Optional[str] = None,
-    model: Optional[str] = None,
+    baseURL: str | None = None,  # noqa: N803 - public kwarg
+    model: str | None = None,
     *,
-    api_key: Optional[str] = None,
-    auth_scheme: Optional[str] = None,
-    max_tokens: Optional[int] = None,
-    provider: Optional[str] = None,
+    api_key: str | None = None,
+    auth_scheme: str | None = None,
+    max_tokens: int | None = None,
+    provider: str | None = None,
 ) -> LLMAPIExecutor:
     """
     Get or create default LLM executor.
@@ -1779,14 +1771,14 @@ def reset_llm_executor() -> None:
 """Shrink chat-completions JSON before HTTP POST to avoid gateway 413 (body too large)."""
 
 
-def request_json_size(params: Dict[str, Any]) -> int:
+def request_json_size(params: dict[str, Any]) -> int:
     return len(json.dumps(params, ensure_ascii=False).encode("utf-8"))
 
 
 def max_llm_request_body_bytes(
-    base_url: Optional[str],
+    base_url: str | None,
     *,
-    chat_protocol: Optional[str] = None,
+    chat_protocol: str | None = None,
 ) -> int:
     """0 = disabled. Official DeepSeek API often sits behind a ~1MiB reverse-proxy limit."""
     from seed.core.model_providers import default_max_request_body_bytes, resolve_chat_protocol
@@ -1802,10 +1794,10 @@ def max_llm_request_body_bytes(
 
 
 def maybe_shrink_llm_request_params(
-    params: Dict[str, Any],
+    params: dict[str, Any],
     *,
     max_bytes: int,
-    base_url: Optional[str],
+    base_url: str | None,
 ) -> None:
     """Mutates ``params`` (especially ``messages``) in place."""
     if max_bytes <= 0:
@@ -1829,7 +1821,7 @@ def maybe_shrink_llm_request_params(
 
     base_cap = int(_ea.pick_default("48000", *_ea.TOOL_OUTPUT_MAX_CHARS))
     base_cap = max(500, min(base_cap, 200_000))
-    tool_caps: List[int] = []
+    tool_caps: list[int] = []
     x = base_cap
     while x >= 500:
         tool_caps.append(x)

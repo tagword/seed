@@ -6,7 +6,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from seed.core.config_plane import config_dir, project_root
 
@@ -36,7 +36,7 @@ class MCPServerConfig:
     url: str = ""  # SSE endpoint URL (required when transport == "sse")
     headers: dict[str, str] = field(default_factory=dict)  # custom HTTP headers (SSE)
     env: dict[str, str] = field(default_factory=dict)
-    cwd: Optional[str] = None
+    cwd: str | None = None
 
     def argv(self) -> list[str]:
         if not self.command.strip():
@@ -44,12 +44,12 @@ class MCPServerConfig:
         return [self.command.strip(), *[str(a) for a in self.args]]
 
 
-def mcp_config_path(base: Optional[Path] = None) -> Path:
+def mcp_config_path(base: Path | None = None) -> Path:
     root = config_dir() if base is None else (base.resolve() / "config")
     return root / MCP_CONFIG_FILENAME
 
 
-def load_mcp_config(base: Optional[Path] = None) -> dict[str, Any]:
+def load_mcp_config(base: Path | None = None) -> dict[str, Any]:
     path = mcp_config_path(base)
     if not path.is_file():
         return dict(_DEFAULT_CONFIG)
@@ -66,7 +66,7 @@ def load_mcp_config(base: Optional[Path] = None) -> dict[str, Any]:
     return out
 
 
-def save_mcp_config(data: dict[str, Any], base: Optional[Path] = None) -> Path:
+def save_mcp_config(data: dict[str, Any], base: Path | None = None) -> Path:
     path = mcp_config_path(base)
     path.parent.mkdir(parents=True, exist_ok=True)
     servers = data.get("servers")
@@ -77,7 +77,7 @@ def save_mcp_config(data: dict[str, Any], base: Optional[Path] = None) -> Path:
     return path
 
 
-def list_server_configs(base: Optional[Path] = None) -> list[MCPServerConfig]:
+def list_server_configs(base: Path | None = None) -> list[MCPServerConfig]:
     raw = load_mcp_config(base)
     servers = raw.get("servers") or {}
     if not isinstance(servers, dict):
@@ -108,7 +108,7 @@ def list_server_configs(base: Optional[Path] = None) -> list[MCPServerConfig]:
     return out
 
 
-def get_server_config(server_id: str, base: Optional[Path] = None) -> Optional[MCPServerConfig]:
+def get_server_config(server_id: str, base: Path | None = None) -> MCPServerConfig | None:
     sid = (server_id or "").strip()
     for cfg in list_server_configs(base):
         if cfg.server_id == sid:
@@ -116,7 +116,7 @@ def get_server_config(server_id: str, base: Optional[Path] = None) -> Optional[M
     return None
 
 
-def server_config_from_dict(server_id: str, entry: Dict[str, Any]) -> MCPServerConfig:
+def server_config_from_dict(server_id: str, entry: dict[str, Any]) -> MCPServerConfig:
     """Parse API / form payload into ``MCPServerConfig``."""
     if not isinstance(entry, dict):
         raise ValueError("server entry must be an object")
@@ -140,7 +140,7 @@ def server_config_from_dict(server_id: str, entry: Dict[str, Any]) -> MCPServerC
     )
 
 
-def minimax_mcp_output_dir(base: Optional[Path] = None) -> Path:
+def minimax_mcp_output_dir(base: Path | None = None) -> Path:
     """Writable directory for MiniMax Token Plan MCP (``MINIMAX_MCP_BASE_PATH``)."""
     root = project_root() if base is None else Path(base).resolve()
     return root / "mcp-minimax-out"
@@ -154,16 +154,16 @@ def build_minimax_token_plan_mcp_server(
     api_key: str,
     api_host: str = "https://api.minimaxi.com",
     uvx_command: str = "uvx",
-    base: Optional[Path] = None,
+    base: Path | None = None,
     resource_mode: str = "",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Stdio MCP entry for ``uvx minimax-coding-plan-mcp`` (``understand_image``, ``web_search``).
     See https://platform.minimaxi.com/docs/guides/token-plan-mcp-guide
     """
     out_dir = minimax_mcp_output_dir(base)
     out_dir.mkdir(parents=True, exist_ok=True)
-    env: Dict[str, str] = {
+    env: dict[str, str] = {
         "MINIMAX_API_KEY": (api_key or "").strip(),
         "MINIMAX_API_HOST": (api_host or "https://api.minimaxi.com").strip().rstrip("/"),
         "MINIMAX_MCP_BASE_PATH": str(out_dir),
@@ -181,14 +181,14 @@ def build_minimax_token_plan_mcp_server(
 
 
 def merge_minimax_mcp_server(
-    servers: Dict[str, Any],
+    servers: dict[str, Any],
     *,
     api_key: str,
     api_host: str = "https://api.minimaxi.com",
     uvx_command: str = "uvx",
-    base: Optional[Path] = None,
+    base: Path | None = None,
     resource_mode: str = "",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Return ``servers`` with/overwriting the MiniMax Token Plan MCP entry."""
     out = dict(servers) if isinstance(servers, dict) else {}
     out[MINIMAX_MCP_SERVER_ID] = build_minimax_token_plan_mcp_server(
@@ -201,7 +201,7 @@ def merge_minimax_mcp_server(
     return out
 
 
-def ensure_default_mcp_config(base: Optional[Path] = None) -> None:
+def ensure_default_mcp_config(base: Path | None = None) -> None:
     path = mcp_config_path(base)
     if path.is_file():
         return

@@ -26,11 +26,11 @@ Resolution order for ``resolve_preset(None)``:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
-import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from seed.core import env_access as _ea
 from seed.core.config_plane import project_root
@@ -85,7 +85,7 @@ def _default_id_write_path() -> Path:
 # Load / save presets
 # ---------------------------------------------------------------------------
 
-def load_presets() -> List[Dict[str, Any]]:
+def load_presets() -> list[dict[str, Any]]:
     path = _presets_read_path()
     if not path.is_file():
         return []
@@ -114,10 +114,10 @@ _CFG_CAPABILITY_FLAGS = (
 )
 
 
-def _cfg_capabilities(p: Dict[str, Any]) -> List[str]:
+def _cfg_capabilities(p: dict[str, Any]) -> list[str]:
     """preset → 能力列表：优先 capabilities 字段，其次按 supports_* 回推，兜底 chat。"""
     caps = p.get("capabilities")
-    out: List[str] = []
+    out: list[str] = []
     if isinstance(caps, (list, tuple)):
         for c in caps:
             c = str(c).strip().lower()
@@ -132,10 +132,10 @@ def _cfg_capabilities(p: Dict[str, Any]) -> List[str]:
     return out
 
 
-def save_presets(presets: List[Dict[str, Any]]) -> None:
+def save_presets(presets: list[dict[str, Any]]) -> None:
     path = _presets_write_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    clean: List[Dict[str, Any]] = []
+    clean: list[dict[str, Any]] = []
     seen: set[str] = set()
     for p in presets:
         if not isinstance(p, dict):
@@ -146,7 +146,7 @@ def save_presets(presets: List[Dict[str, Any]]) -> None:
         if pid in seen:
             continue
         seen.add(pid)
-        entry: Dict[str, Any] = {"id": pid}
+        entry: dict[str, Any] = {"id": pid}
         for k in ("name", "base_url", "model", "api_key", "auth_scheme", "provider", "use_type"):
             val = p.get(k)
             if val is not None:
@@ -163,10 +163,8 @@ def save_presets(presets: List[Dict[str, Any]]) -> None:
             if key in caps:
                 entry[flag] = True
         if p.get("max_tokens") is not None:
-            try:
+            with contextlib.suppress(ValueError, TypeError):
                 entry["max_tokens"] = int(p["max_tokens"])
-            except (ValueError, TypeError):
-                pass
         clean.append(entry)
     try:
         path.write_text(
@@ -206,7 +204,7 @@ def set_default_preset_id(preset_id: str) -> None:
 # Resolve
 # ---------------------------------------------------------------------------
 
-def _preset_to_cfg(p: Dict[str, Any]) -> Dict[str, Any]:
+def _preset_to_cfg(p: dict[str, Any]) -> dict[str, Any]:
     from seed.core.model_providers import resolve_provider_for_preset
 
     return {
@@ -227,7 +225,7 @@ def _preset_to_cfg(p: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def resolve_preset(preset_id: Optional[str]) -> Dict[str, Any]:
+def resolve_preset(preset_id: str | None) -> dict[str, Any]:
     """
     Resolve a preset ID to an effective config dict.
     See module docstring for ``preset_id`` None / ``__default__`` / env / first-preset rules.
@@ -256,7 +254,7 @@ def resolve_preset(preset_id: Optional[str]) -> Dict[str, Any]:
     return env_cfg
 
 
-def llm_executor_from_resolved(cfg: Dict[str, Any]):
+def llm_executor_from_resolved(cfg: dict[str, Any]):
     """Build the process-wide cached ``LLMAPIExecutor`` from ``resolve_preset`` output."""
     from seed.core.llm_exec import get_llm_executor
 
@@ -277,7 +275,7 @@ def llm_executor_from_resolved(cfg: Dict[str, Any]):
     )
 
 
-def new_llm_executor_from_preset(preset_id: Optional[str] = None):
+def new_llm_executor_from_preset(preset_id: str | None = None):
     """Fresh ``LLMAPIExecutor`` instance (safe for concurrent tasks with different presets)."""
     from seed.core.llm_exec import LLMAPIExecutor
 
@@ -305,7 +303,7 @@ def new_llm_executor_from_preset(preset_id: Optional[str] = None):
     )
 
 
-def _env_config_dict() -> Dict[str, Any]:
+def _env_config_dict() -> dict[str, Any]:
     return {
         "base_url": _ea.pick_nonempty(*_ea.LLM_BASEURL).rstrip("/"),
         "model": _ea.pick_default("Qwen/Qwen3.5-35B-A3B-GPTQ-Int4", *_ea.LLM_MODEL),
@@ -319,7 +317,7 @@ def _env_config_dict() -> Dict[str, Any]:
 # Validation
 # ---------------------------------------------------------------------------
 
-def _validate_preset(p: Dict[str, Any]) -> Optional[str]:
+def _validate_preset(p: dict[str, Any]) -> str | None:
     pid = str(p.get("id") or "").strip()
     if not pid:
         return "预设 ID 不能为空"

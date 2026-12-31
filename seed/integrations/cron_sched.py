@@ -8,13 +8,14 @@ Requires APScheduler: ``pip install apscheduler``.
 """
 from __future__ import annotations
 
-
 import asyncio
+import contextlib
 import json
 import logging
+from collections.abc import Awaitable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 from seed.core import env_access as _ea
 from seed.core._session_cache import SESSIONS, _memkey
@@ -28,11 +29,11 @@ _active_jobs: set = set()
 # 不反向依赖宿主——通过 register_cron_job_handler 单向注入回调。注册后
 # cron 触发时由 handler 全权执行（复用宿主的 chat 管道，获得 running 状态、
 # 消息注入、可停止等能力）；未注册时走 seed 内置精简实现（fallback）。
-_job_handler: Optional[Callable[[Dict[str, Any]], Awaitable[Any]]] = None
+_job_handler: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
 
 
 def register_cron_job_handler(
-    fn: Optional[Callable[[Dict[str, Any]], Awaitable[Any]]],
+    fn: Callable[[dict[str, Any]], Awaitable[Any]] | None,
 ) -> None:
     """Register an external cron job handler (host-injected, e.g. codeagent).
 
@@ -70,7 +71,7 @@ def _extract_outcome_section(text: str) -> str:
             title = lines[i][3:].strip().lower()
             if title == "outcome":
                 i += 1
-                parts: List[str] = []
+                parts: list[str] = []
                 while i < len(lines):
                     if lines[i].startswith("## "):
                         break
@@ -141,7 +142,7 @@ def _log_cron_experience_sync(
     jid: str,
     sid: str,
     reply: str,
-    tools_used: List[str],
+    tools_used: list[str],
 ) -> None:
     """Write a cron run outcome to the agent's episodic memory (thread-safe)."""
     if _ea.pick_default("1", *_ea.MEMORY_LOG).lower() in ("0", "false", "no"):
@@ -152,8 +153,8 @@ def _log_cron_experience_sync(
         logger.info("cron job id=%s: experience log disabled by job config (log_experience=false)", jid)
         return
     try:
-        from seed.core.paths import agent_memory_dir
         from seed.core.mem_sys import MemorySystem
+        from seed.core.paths import agent_memory_dir
 
         mem = MemorySystem(base_path=agent_memory_dir(agent_id))
         outcome = (reply or "")[:2000]
@@ -212,7 +213,7 @@ def cron_config_path() -> Path:
     return cron_config_canonical_path()
 
 
-def load_cron_config() -> Dict[str, Any]:
+def load_cron_config() -> dict[str, Any]:
     p = cron_config_resolved_path()
     if not p.is_file():
         return {"enabled": False, "jobs": []}
@@ -240,9 +241,7 @@ def cron_job_id_is_active(jid: str) -> bool:
     s = (jid or "").strip()
     if not s:
         return False
-    if s.startswith("_") and not any(c.isalnum() for c in s):
-        return False
-    return True
+    return not (s.startswith("_") and not any(c.isalnum() for c in s))
 
 
 # APScheduler 3.x 的 ``CronTrigger.from_crontab`` 会把 day-of-week 字段原样透传给
@@ -251,7 +250,7 @@ def cron_job_id_is_active(jid: str) -> bool:
 # 周一而不是周日触发。这里把第 5 个字段从标准 crontab 语义转换为 APScheduler 语义。
 # 文本名（sun/mon/…）两种语义一致，保留原样；数字一律展开为显式列表，
 # 避免范围回绕（如 crontab ``0-5`` = Sun-Fri 不能直接写成 APS 的 ``6-4``）。
-_CRONTAB_DOW_TO_APS: Dict[int, int] = {
+_CRONTAB_DOW_TO_APS: dict[int, int] = {
     0: 6,  # Sunday
     1: 0,  # Monday
     2: 1,  # Tuesday
@@ -320,15 +319,16 @@ def _tools_for_agent(_aid: str):
     return setup_builtin_tools()
 
 
-_scheduler: Optional[Any] = None
+_scheduler: Any | None = None
 
 # Last cron scheduler startup error (visible via cron_status_for_ui). None = no error.
-cron_startup_error: Optional[str] = None
+cron_startup_error: str | None = None
 
 
-async def _run_cron_job_async(job: Dict[str, Any]) -> None:
+async def _run_cron_job_async(job: dict[str, Any]) -> None:
     """Execute one cron job fully async — shares the main event loop (no asyncio.run)."""
     import asyncio
+
     from seed.core._session_cache import SESSIONS, _memkey
 
     if not job.get("enabled", True):
@@ -392,11 +392,7 @@ async def _run_cron_job_async(job: Dict[str, Any]) -> None:
 
     project_id = (str(job.get("project_id") or "")).strip() or ""
     mkey = _memkey(agent_id, sid, project_id)
-    from seed.core.llm_sess import (
-        load_or_create_chat_session,
-        merge_fresh_system,
-        persist_chat_session,
-    )
+    from seed.core.agent_context import clear_active_project_episodic, set_active_llm_session
     from seed.core.agent_runtime import (
         build_api_projection_messages,
         default_system_prompt,
@@ -405,11 +401,14 @@ async def _run_cron_job_async(job: Dict[str, Any]) -> None:
         persist_compact_summary,
         run_llm_tool_loop,
     )
-    from seed.core.agent_context import clear_active_project_episodic, set_active_llm_session
     from seed.core.llm_exec import LLMError
-    from seed.core.mem_bridge import finalize_episodic_for_llm
-    from seed.core.mem_sys import MemorySystem
     from seed.core.llm_presets import llm_executor_from_resolved, resolve_preset
+    from seed.core.llm_sess import (
+        load_or_create_chat_session,
+        merge_fresh_system,
+        persist_chat_session,
+    )
+    from seed.core.mem_bridge import finalize_episodic_for_llm
     if mkey in SESSIONS:
         chat_sess = SESSIONS[mkey]
     else:
@@ -458,8 +457,8 @@ async def _run_cron_job_async(job: Dict[str, Any]) -> None:
     llm = llm_executor_from_resolved(resolve_preset(None))
     # run_in_executor for the env reads (resolve_preset may read files)
     set_active_llm_session(mkey)
-    tools_used: List[str] = []
-    tool_trace: List[Dict[str, str]] = []
+    tools_used: list[str] = []
+    tool_trace: list[dict[str, str]] = []
     try:
         api_msgs = build_api_projection_messages(
             chat_sess.messages,
@@ -540,16 +539,12 @@ async def _run_cron_job_async(job: Dict[str, Any]) -> None:
         )
     except LLMError as e:
         logger.warning("cron job LLM error id=%s: %s", jid, e)
-        try:
+        with contextlib.suppress(Exception):
             chat_sess.messages.pop()
-        except Exception:
-            pass
     except Exception:
         logger.exception("cron job crashed id=%s", jid)
-        try:
+        with contextlib.suppress(Exception):
             chat_sess.messages.pop()
-        except Exception:
-            pass
     finally:
         _active_jobs.discard(jid)
         clear_active_project_episodic()
@@ -576,7 +571,7 @@ def start_cron_scheduler() -> None:
         logger.info("cron: config disabled or missing (see config/%s)", CRON_JSON)
         return
 
-    jobs: List[Dict[str, Any]] = [j for j in cfg.get("jobs") or [] if isinstance(j, dict)]
+    jobs: list[dict[str, Any]] = [j for j in cfg.get("jobs") or [] if isinstance(j, dict)]
     if not jobs:
         logger.info("cron: no jobs defined")
         return
@@ -668,10 +663,10 @@ def shutdown_cron_scheduler() -> None:
 
 # 进程主事件循环：由服务入口（如 codeagent app_factory 的 lifespan）注册。
 # 用于在无 running loop 的 worker 线程（agent 工具执行环境）安全触发 reload。
-_main_loop: Optional[Any] = None
+_main_loop: Any | None = None
 
 
-def register_main_loop(loop: Optional[Any] = None) -> None:
+def register_main_loop(loop: Any | None = None) -> None:
     """Record the process main event loop (must be called from inside that loop)."""
     global _main_loop
     if loop is not None:
@@ -729,25 +724,25 @@ def reload_cron_scheduler() -> str:
     return "error: no running event loop available"
 
 
-def write_cron_config(data: Dict[str, Any]) -> None:
+def write_cron_config(data: dict[str, Any]) -> None:
     """Write the full cron config dict to disk."""
     p = cron_config_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def save_cron_job(job: Dict[str, Any]) -> None:
+def save_cron_job(job: dict[str, Any]) -> None:
     """Add or update a single job in the cron config, then reload scheduler."""
     cfg = load_cron_config()
     jobs = cfg.get("jobs") or []
     jid = str(job.get("id") or "").strip()
-    prev: Optional[Dict[str, Any]] = None
+    prev: dict[str, Any] | None = None
     for j in jobs:
         if isinstance(j, dict) and str(j.get("id") or "").strip() == jid:
             prev = j
             break
     # ensure required fields
-    entry: Dict[str, Any] = {
+    entry: dict[str, Any] = {
         "id": jid,
         "enabled": bool(job.get("enabled", True)),
         "cron": str(job.get("cron") or "0 * * * *").strip(),
@@ -763,16 +758,12 @@ def save_cron_job(job: Dict[str, Any]) -> None:
         entry["timezone"] = str(job.get("timezone") or "").strip()
     mtr = job.get("max_tool_rounds")
     if mtr is not None:
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             entry["max_tool_rounds"] = int(mtr)
-        except (TypeError, ValueError):
-            pass
     mcr = job.get("max_continuations")
     if mcr is not None:
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             entry["max_continuations"] = int(mcr)
-        except (TypeError, ValueError):
-            pass
     pid = str(job.get("project_id") or "").strip()
     if pid:
         entry["project_id"] = pid
@@ -817,10 +808,10 @@ def apscheduler_available() -> bool:
         return False
 
 
-def cron_status_for_ui() -> Dict[str, Any]:
+def cron_status_for_ui() -> dict[str, Any]:
     """Lightweight status for ``/api/ui/flags`` (no secrets, no full prompts)."""
     cfg = load_cron_config()
-    jobs_config: List[Dict[str, Any]] = []
+    jobs_config: list[dict[str, Any]] = []
     for j in cfg.get("jobs") or []:
         if not isinstance(j, dict):
             continue
@@ -844,7 +835,7 @@ def cron_status_for_ui() -> Dict[str, Any]:
         if title:
             row["title"] = title
         jobs_config.append(row)
-    out: Dict[str, Any] = {
+    out: dict[str, Any] = {
         "apscheduler": apscheduler_available(),
         "env_disabled": _cron_disabled_by_env(),
         "config_file": str(cron_config_path()),
@@ -868,7 +859,7 @@ def cron_status_for_ui() -> Dict[str, Any]:
     return out
 
 
-def run_cron_job_sync(job: Dict[str, Any]) -> None:
+def run_cron_job_sync(job: dict[str, Any]) -> None:
     """Execute one cron job: one LLM+tools turn, persist session, sync in-memory SESSIONS."""
     if not job.get("enabled", True):
         return
@@ -895,11 +886,7 @@ def run_cron_job_sync(job: Dict[str, Any]) -> None:
 
     project_id = (str(job.get("project_id") or "")).strip() or ""
     mkey = _memkey(agent_id, sid, project_id)
-    from seed.core.llm_sess import (
-        load_or_create_chat_session,
-        merge_fresh_system,
-        persist_chat_session,
-    )
+    from seed.core.agent_context import clear_active_project_episodic, set_active_llm_session
     from seed.core.agent_runtime import (
         build_api_projection_messages,
         default_system_prompt,
@@ -908,11 +895,15 @@ def run_cron_job_sync(job: Dict[str, Any]) -> None:
         persist_compact_summary,
         run_llm_tool_loop,
     )
-    from seed.core.agent_context import clear_active_project_episodic, set_active_llm_session
     from seed.core.llm_exec import LLMError
+    from seed.core.llm_presets import llm_executor_from_resolved, resolve_preset
+    from seed.core.llm_sess import (
+        load_or_create_chat_session,
+        merge_fresh_system,
+        persist_chat_session,
+    )
     from seed.core.mem_bridge import finalize_episodic_for_llm
     from seed.core.mem_sys import MemorySystem
-    from seed.core.llm_presets import llm_executor_from_resolved, resolve_preset
 
     if mkey in SESSIONS:
         chat_sess = SESSIONS[mkey]
@@ -958,8 +949,8 @@ def run_cron_job_sync(job: Dict[str, Any]) -> None:
     # Resolve LLM config from presets / env (see resolve_preset)
     llm = llm_executor_from_resolved(resolve_preset(None))
     set_active_llm_session(mkey)
-    tools_used: List[str] = []
-    tool_trace: List[Dict[str, str]] = []
+    tools_used: list[str] = []
+    tool_trace: list[dict[str, str]] = []
     try:
         api_msgs = build_api_projection_messages(
             chat_sess.messages,
@@ -1064,16 +1055,12 @@ def run_cron_job_sync(job: Dict[str, Any]) -> None:
         )
     except LLMError as e:
         logger.warning("cron job LLM error id=%s: %s", jid, e)
-        try:
+        with contextlib.suppress(Exception):
             chat_sess.messages.pop()
-        except Exception:
-            pass
     except Exception:
         logger.exception("cron job crashed id=%s", jid)
-        try:
+        with contextlib.suppress(Exception):
             chat_sess.messages.pop()
-        except Exception:
-            pass
     finally:
         _active_jobs.discard(jid)
         clear_active_project_episodic()

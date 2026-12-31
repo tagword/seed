@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import contextvars
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any
 
-_USAGE_CTX: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+_USAGE_CTX: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "seed_usage_acc_token",
     default=None,
 )
-_REGISTRY: Dict[str, Dict[str, Any]] = {}
+_REGISTRY: dict[str, dict[str, Any]] = {}
 
 USAGE_KEYS = (
     "prompt_tokens",
@@ -29,7 +29,7 @@ def begin_usage_accumulation() -> str:
     return token
 
 
-def end_usage_accumulation(token: Optional[str] = None) -> Dict[str, int]:
+def end_usage_accumulation(token: str | None = None) -> dict[str, int]:
     """Stop accumulation and return summed ``usage_summary`` (may be empty)."""
     tok = token or _USAGE_CTX.get()
     _USAGE_CTX.set(None)
@@ -39,7 +39,7 @@ def end_usage_accumulation(token: Optional[str] = None) -> Dict[str, int]:
     raw = bucket.get("usage_summary") if isinstance(bucket, dict) else {}
     if not isinstance(raw, dict):
         return {}
-    out: Dict[str, int] = {}
+    out: dict[str, int] = {}
     for k in USAGE_KEYS:
         v = raw.get(k, 0)
         if isinstance(v, (int, float)):
@@ -47,7 +47,7 @@ def end_usage_accumulation(token: Optional[str] = None) -> Dict[str, int]:
     return out
 
 
-def reset_usage_accumulation(token: Optional[str] = None) -> None:
+def reset_usage_accumulation(token: str | None = None) -> None:
     """Clear accumulator without returning totals (e.g. on error)."""
     tok = token or _USAGE_CTX.get()
     _USAGE_CTX.set(None)
@@ -55,7 +55,7 @@ def reset_usage_accumulation(token: Optional[str] = None) -> None:
         _REGISTRY.pop(tok, None)
 
 
-def record_round_usage(meta: Optional[Dict[str, Any]]) -> None:
+def record_round_usage(meta: dict[str, Any] | None) -> None:
     """Add one LLM round's ``meta['usage']`` into the active accumulator."""
     tok = _USAGE_CTX.get()
     if not tok or tok not in _REGISTRY:
