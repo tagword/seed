@@ -15,8 +15,16 @@ def _utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+UNASSIGNED_PROJECT_ID = "__unassigned__"
+
+
+def _norm_pid(project_id: str) -> str:
+    """空 project_id（未分类会话）归到 ``__unassigned__`` 桶，避免写到 projects-data/ 根。"""
+    return (project_id or "").strip() or UNASSIGNED_PROJECT_ID
+
+
 def _store_path(agent_id: str, project_id: str) -> Path:
-    d = agent_project_data_subdir(agent_id, project_id, "todos")
+    d = agent_project_data_subdir(agent_id, _norm_pid(project_id), "todos")
     return d / "store.json"
 
 

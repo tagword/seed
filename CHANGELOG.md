@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.33 (2026-12-31)
+
+- **fix(proj_todos)：空 project_id 归到 `__unassigned__` 桶**
+  - `_store_path` 统一归一（`_norm_pid`），未分类会话待办落 `projects-data/__unassigned__/todos/store.json`，
+    不再有写到 `projects-data/todos/` 根目录的风险
+
 ## 1.0.32 (2026-12-31)
 
 - **feat(project_state)：新增第二层「项目内 agent 工作状态」路径/读取助手**
