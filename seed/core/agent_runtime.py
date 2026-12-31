@@ -877,7 +877,13 @@ def merge_llm_tail_into_full(
         for _i, _m in enumerate(api_messages):
             if isinstance(_m, dict) and _m.get("role") == "user":
                 last_user_idx = _i
-        n_before_llm = last_user_idx + 1
+        if last_user_idx >= 0:
+            n_before_llm = last_user_idx + 1
+        else:
+            # 安全单元切分后（单 user 轮内切分），投影里可能已经没有 user 消息
+            # （用户原文被 pin 进 system 的 compact block）。跳过 system，
+            # 由下方 trim_already_persisted_tail 按消息身份去重。
+            n_before_llm = 1
     tail = [
         message
         for message in api_messages[n_before_llm:]
@@ -1449,6 +1455,133 @@ def effective_keep_user_rounds(
     return keep, ",".join(reasons)
 
 
+# ── 安全压缩单元（安全切点）────────────────────────────────────────────
+# 压缩的 atom 不是「user 轮」，而是「不破坏协议的完整消息组」：
+#   - 单个 user 消息 = 一个 unit
+#   - 单个 assistant 消息（含其 tool_calls + 紧随的所有 tool 结果）= 一个 unit
+# 切点只能落在 unit 起点：既允许在单个 user 轮内部切分（长工具循环的根因），
+# 又保证 assistant(tool_calls) 与它的 tool 结果永不分离。
+_COMPACT_UNIT_START_ROLES = ("user", "assistant")
+
+
+def _split_compact_units(body: List[Dict[str, Any]]) -> List[int]:
+    """Return the start indices of safe compaction units in ``body``."""
+    starts: List[int] = []
+    for i, m in enumerate(body):
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        if role in _COMPACT_UNIT_START_ROLES or not starts:
+            starts.append(i)
+    return starts
+
+
+def _compact_est_tokens(messages: List[Dict[str, Any]]) -> int:
+    """Cheap local token estimate (chars/3) for budgeting a projection slice."""
+    chars = _messages_visible_chars(messages)
+    return max(1, int(chars / 3))
+
+
+def _compact_tier_and_budget(
+    cur_tokens: int,
+    model_name: Optional[str] = None,
+) -> tuple[str, int]:
+    """Tiered recent-token budget: normal / force (>=85%) / emergency (>=95%).
+
+    Budgets are env-configurable:
+      SEED_CONTEXT_COMPACT_RECENT_TOKEN_BUDGET    (default 20000, normal)
+      SEED_CONTEXT_COMPACT_FORCE_TOKEN_BUDGET     (default 8000,  >=85% context)
+      SEED_CONTEXT_COMPACT_EMERGENCY_TOKEN_BUDGET (default 2000,  >=95% context)
+    """
+    limit = _resolve_context_limit(model_name)
+    ratio = (cur_tokens / limit) if limit > 0 else 0.0
+
+    def _int_key(default: str, *keys: str) -> int:
+        raw = _ea.pick_default(default, *keys)
+        try:
+            return max(200, int(raw))
+        except (TypeError, ValueError):
+            return int(default)
+
+    budget_normal = _int_key(
+        "20000",
+        "SEED_CONTEXT_COMPACT_RECENT_TOKEN_BUDGET",
+        "CODEAGENT_CONTEXT_COMPACT_RECENT_TOKEN_BUDGET",
+    )
+    if ratio >= 0.95:
+        return "emergency", _int_key(
+            "2000",
+            "SEED_CONTEXT_COMPACT_EMERGENCY_TOKEN_BUDGET",
+            "CODEAGENT_CONTEXT_COMPACT_EMERGENCY_TOKEN_BUDGET",
+        )
+    if ratio >= 0.85:
+        return "force", _int_key(
+            "8000",
+            "SEED_CONTEXT_COMPACT_FORCE_TOKEN_BUDGET",
+            "CODEAGENT_CONTEXT_COMPACT_FORCE_TOKEN_BUDGET",
+        )
+    return "normal", budget_normal
+
+
+def _compact_select_cut(
+    body: List[Dict[str, Any]],
+    *,
+    user_idx: List[int],
+    effective_keep: int,
+    budget_tokens: int,
+) -> tuple[int, int, int, str]:
+    """Pick a safe cut index (unit start) honoring both floors and the token budget.
+
+    Returns ``(cut, unit_cut, unit_count, reason)``.
+    """
+    starts = _split_compact_units(body)
+    if not starts:
+        return 0, 0, 0, "no-units"
+    # 软下限：保留最近 effective_keep 个 user 轮
+    # （单 user 轮被首次压缩后 user 消息已不在 body 内 → 无下限，纯按预算切）
+    floor_unit = 0
+    if user_idx:
+        keep_from = user_idx[max(0, len(user_idx) - max(1, int(effective_keep)))]
+        for ui, st in enumerate(starts):
+            if st <= keep_from:
+                floor_unit = ui
+    # 硬预算：从尾部向前累加，找到必须切到的 unit
+    acc = 0
+    budget_unit = 0
+    for ui in range(len(starts) - 1, -1, -1):
+        st = starts[ui]
+        en = starts[ui + 1] if ui + 1 < len(starts) else len(body)
+        acc += _compact_est_tokens(body[st:en])
+        if acc > budget_tokens:
+            budget_unit = ui + 1
+            break
+    unit_cut = max(floor_unit, budget_unit)
+    unit_cut = min(unit_cut, len(starts) - 1)
+    reason = "budget" if budget_unit > floor_unit else ("floor" if floor_unit > 0 else "no-cut")
+    return starts[unit_cut], unit_cut, len(starts), reason
+
+
+def _compact_pinned_user_text(old: List[Dict[str, Any]], *, max_chars: int = 16000) -> str:
+    """Verbatim text of the most recent real user instruction inside ``old``.
+
+    User intent protection: even when a user round is cut away by the budget,
+    the instruction itself stays in the compact block (never summarised away).
+    Auto-continue nudge messages are skipped.
+    """
+    for m in reversed(old):
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        text = str(m.get("content") or "").strip()
+        if not text:
+            continue
+        if "请继续完成未完成事项" in text or text.startswith("Continue") and "nudge" in text:
+            continue
+        if len(text) > max_chars:
+            text = text[:max_chars] + f"\n…(用户指令已截断，原文共 {len(text)} 字符)"
+        return text
+    return ""
+
+
 def _coalesce_llm_visible_text(
     content: str,
     meta: Optional[Dict[str, Any]],
@@ -1641,9 +1774,17 @@ def maybe_compact_context_messages(
         recent_tool_char_ratio=tool_ratio,
     )
 
-    cut = user_idx[len(user_idx) - effective_keep]
+    _model_name = getattr(llm, "model", None)
+    _tier, _budget_tokens = _compact_tier_and_budget(cur_tokens, _model_name)
+    cut, _unit_cut, _unit_count, _cut_reason = _compact_select_cut(
+        body,
+        user_idx=user_idx,
+        effective_keep=effective_keep,
+        budget_tokens=_budget_tokens,
+    )
     old = body[:cut]
     recent = body[cut:]
+    _pinned_user = _compact_pinned_user_text(old) if old else ""
     if not old:
         recent_stats = _compact_recent_tail_for_projection(
             recent,
@@ -1737,6 +1878,13 @@ def maybe_compact_context_messages(
     combined = summary
     if _prior_summary:
         combined = _prior_summary + "\n\n[continued]\n\n" + summary
+    if _pinned_user:
+        combined = (
+            "### 当前任务原始指令（原文保留，不得摘要掉）\n"
+            + _pinned_user
+            + "\n\n"
+            + combined
+        )
     # 记录压缩发生的时间，后续只读不改
     _compact_ts = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
     combined = f"### 📅 摘要生成时间: {_compact_ts}\n\n" + combined
@@ -1781,6 +1929,10 @@ def maybe_compact_context_messages(
             "recent_chars_after": int(recent_stats["after"]),
             "recent_max_chars": int(recent_max_chars),
             "compact_min_tokens": int(min_tokens),
+            "compact_tier": _tier,
+            "recent_token_budget": int(_budget_tokens),
+            "cut_reason": _cut_reason,
+            "pinned_user_chars": int(len(_pinned_user)),
             "prompt_tokens_before": int(cur_tokens),
             "update_agent_state_hint": True,
         }
@@ -1799,6 +1951,10 @@ def maybe_compact_context_messages(
         "dropped_count": len(old),
         "effective_keep_user_rounds": int(effective_keep),
         "adaptive_keep_reason": adaptive_reason,
+        "compact_tier": _tier,
+        "recent_token_budget": int(_budget_tokens),
+        "cut_reason": _cut_reason,
+        "pinned_user_chars": int(len(_pinned_user)),
     }
 
 

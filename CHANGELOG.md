@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.34 (2026-12-31)
+
+- **feat(compact)：安全压缩单元切分 — 单 user 轮内的长工具循环也能压缩**
+  - 切点从「只看 role=user」改为「安全单元」（单个 user 消息 / 单个 assistant 消息 + 其 tool_calls 及其全部 tool 结果），
+    `_split_compact_units` + `_compact_select_cut`
+  - tool_call 与 tool 结果永远成组，切点不落 `role=tool`
+  - 修复：单 user 轮长工具循环时 `user_idx` 只剩 1 个边界 → `old` 为空 → 压缩永不触发（只做 recent tail 截断）
+- **feat(compact)：用户指令 pin** — 被切走的用户原始指令原文写入 compact block
+  「`### 当前任务原始指令（原文保留）`」，不被摘要器抹掉（`_compact_pinned_user_text`）
+- **feat(compact)：token 预算三级分层** — `_compact_tier_and_budget`：normal(<85%)/force(>=85%)/emergency(>=95%)，
+  保留区预算默认 20000 / 8000 / 2000 tokens（`SEED_CONTEXT_COMPACT_{RECENT,FORCE,EMERGENCY}_TOKEN_BUDGET`）
+- **fix(compact)：单 user 轮内压缩后投影中已无 user 消息时的 tail 合并** — `merge_llm_tail_into_full` 回退边界 1（跳过 system），
+  由 `trim_already_persisted_tail` 按身份去重，避免把 system 消息重复落盘
+
+
 ## 1.0.33 (2026-12-31)
 
 - **fix(proj_todos)：空 project_id 归到 `__unassigned__` 桶**
